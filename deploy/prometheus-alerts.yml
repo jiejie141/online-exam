@@ -1,0 +1,205 @@
+# =============================================================================
+# deploy/prometheus-alerts.yml —— 判分链路的告警规则
+# =============================================================================
+#
+# 这个文件在「指标 → 告警 → 定位 → 回滚」这条链路里的位置：
+#
+#   1) 指标：应用自己吐出来的。src/main/java/com/jiejie/exam/grading/GradingMetrics.java
+#      注册了两个 meter，暴露在 /actuator/prometheus：
+#        - exam_grading_failed_total   Counter，判分失败累计（只增不减，重启归零）
+#        - exam_grading_unscored       Gauge，此刻「已交卷但 score IS NULL」的记录数
+#                                      （由 GradingSweepJob 每 30 秒刷一次）
+#   2) 告警：就是本文件。Prometheus 按下面的 rules 求值，条件成立够 for 时长就推到
+#      Alertmanager。没有本文件，上面两个指标只是「吐得出来」，故障仍然只能靠学生
+#      打电话说「我交了卷没分」——那是最慢的一条反馈路径。
+#   3) 定位：本文件每条规则的 annotations.description 里写了先看什么、再看什么。
+#      完整的演练记录见 docs/ALERT-DRILL.md。
+#   4) 回滚：description 里只写**本仓库真实存在**的动作（把 exam.grading.async 切
+#      false 走同步判分、人工重投 MQ 消息、回滚镜像版本）。没有「重启一下试试」这种
+#      写不出动作的话。
+#
+# -----------------------------------------------------------------------------
+# 事实边界（这一节请勿删）
+# -----------------------------------------------------------------------------
+# * 本文件**没有在真 Prometheus 上加载过**。本轮没有起 Prometheus 实例，也没有
+#   promtool 校验。规则的正确性只由 src/test/java/com/jiejie/exam/grading/
+#   AlertRulesTest.java 守着，它校验的是「规则引用的指标名在本项目里真实存在」以及
+#   「规则结构字段齐全」，**不**校验 PromQL 语义、不校验阈值是否调对。
+# * /actuator/prometheus 目前**不在匿名放行名单**里。SecurityConfig 只放行了
+#   /actuator/health、/actuator/info、/api/auth/**、/ws/** 和前端静态资源。
+#   所以抓取必须带认证，否则拿到的是 401/403，而不是指标。
+#   文件末尾有一段注释掉的 scrape_config 示例，说明这件事大概长什么样；它同样
+#   没有实测过，真接的时候请按你们的鉴权方式改。
+# * 下面三个阈值是**从机制推出来的**，不是从线上历史数据调出来的（这个项目还没有
+#   那段历史）。每条的 for / 阈值旁边都写了推导过程，将来有了真实数据应当重新调。
+# =============================================================================
+
+groups:
+  - name: exam-grading
+    rules:
+      # ---------------------------------------------------------------------
+      # ① 有卷子卡住没判上 —— 这是真正要盯的那个数
+      # ---------------------------------------------------------------------
+      # 为什么盯 unscored 而不是 failed：failed 是「失败发生过几次」的过程量，
+      # 一次脏数据失败一次、人一重投就归零；unscored 是「现在还有几份没分」的
+      # 结果量，正常情况下**必须恒等于 0**。用结果量做告警，不需要知道正常基线。
+      #
+      # 阈值与 for 的推导：GradingSweepJob 每 exam.grading.sweep-delay-ms
+      # （默认 30000ms）刷一次这个 Gauge，而一次判分是毫秒级的。所以一份正常
+      # 交上来的卷子，最多一个 sweep 周期就会被消化。for: 5m = 连续 10 个周期
+      # 都没消化掉 —— 那已经不是「MQ 有点延迟」，是真卡住了。之所以不取 1m：
+      # 学生交卷与消费者取消息之间本来就有一个亚秒级窗口，误报会把这条告警变成
+      # 噪音，而被喊狼来了太多次的告警等于没有告警。
+      #
+      # 为什么用 max() 包一层：这个 Gauge 是单实例进程内值，多副本部署时每个副本
+      # 各报一份（各自扫同一张表，值本应相同）。max 让一条规则同时适配单副本和
+      # 多副本，而不是要求部署形态。
+      - alert: ExamGradingUnscoredStuck
+        expr: max(exam_grading_unscored) > 0
+        for: 5m
+        labels:
+          severity: warning
+          component: grading
+        annotations:
+          summary: "有 {{ $value }} 份卷子已交卷但分数为空，持续超过 5 分钟"
+          description: >-
+            已交卷（status='submitted'）但 score IS NULL 的记录数连续 5 分钟大于 0，
+            说明判分链路没把卷子消化掉。这不是「慢」，是「停」。
+            定位顺序：
+            (1) 先 grep 应用日志里的 "found ... unscored submitted record(s)" ——
+                GradingSweepJob 每 30 秒扫一次，>0 时打这条 warn，能确认是持续还是抖动；
+            (2) 再看 exam_grading_failed_total 的增量（increase(...[5m])）：
+                有增量说明消费者在跑但判分抛异常，是数据/规则问题；
+                没增量说明消息根本没到消费者，是 MQ 或消费者进程的问题；
+            (3) 然后 grep 消费者日志里的 "grading failed, recordId=" /
+                "grading rejected, recordId=" / "grading skipped (already graded)"，
+                三类结局的语义见 GradingConsumer 的类注释；
+            (4) 最后看 RabbitMQ 管理台（http://<host>:15672，guest/guest）
+                exam.grading.queue 的 Ready 与 Consumers：
+                Ready>0 且 Consumers=0 → 消费者没起来（最常见）；
+                Ready=0 且 Consumers>0 → 消息已被消费并 ack，是判分本身失败。
+            止损/回滚（按代价从低到高）：
+            (a) 确认是 MQ 侧问题（Broker 不可用/队列积压）→ 把配置 exam.grading.async
+                改成 false 并重启应用：交卷走 ExamSessionService 的同步降级分支
+                （gradingService.grade 直接调用），链路不再依赖 MQ。⚠️ 这个开关是
+                启动期注入的构造器参数，改配置必须重启，没有 @RefreshScope；
+            (b) 队列里堆着的消息 → 在管理台按 recordId 逐个重投到
+                exam.grading.exchange / exam.grading。注意本项目发消息用的是 Spring AMQP
+                默认的 SimpleMessageConverter，Long 走 JDK 序列化
+                （content_type=application/x-java-serialized-object），手工重投要构造
+                同样格式的 payload，不是发一个 JSON 数字。没有把握就别手搓 —— 见 (c)；
+            (c) 最稳的止血管道：把 async 切 false 后重启，让 AutoSubmitJob / 交卷接口
+                对**新**流量走同步判分；历史卡住的记录目前**没有**任何 regrade 端点
+                （TeacherController 只有题库/组卷/发布/统计），只能靠人工触发，
+                这是已知缺口，见 docs/ALERT-DRILL.md 的复盘一节；
+            (d) 如果这一波是刚刚发布的版本引入的（看发布时间与告警起点的相关性）→
+                回滚到上一个镜像 tag。注意：CI 只 build 不 push registry，
+                tag 由部署侧维护，回滚前先确认上一个 tag 还在。
+
+      # ---------------------------------------------------------------------
+      # ② 判分在批量失败，而不是偶发一份
+      # ---------------------------------------------------------------------
+      # 为什么是 >= 3 份 / 5 分钟：单份脏数据（比如某道题的答案 key 缺失、某份答卷
+      # 的状态不对）只会让那**一份**失败一次，然后因为 markGraded 的幂等条件
+      # （WHERE status='submitted'）不会反复重试 —— GradingConsumer 明确不抛回
+      # Broker，所以也不会有无限重投把计数刷高。换句话说：failed_total 一次小抖动
+      # 是**正常**的；短时间内连涨 3 次意味着有一批卷子撞上了同一个坑（同一场考试的
+      # 答案 key 没导入、同一批数据状态错乱），那才是要叫人的事故。
+      #
+      # 为什么用 increase 而不是 rate：rate 会把 3 次失败摊成 0.01/s，
+      # 在图上和「没有失败」几乎分不开，阈值也不好定；increase 保留「次数」这个
+      # 直觉单位，告警文本里能直接说「过去 5 分钟失败了 N 次」。
+      #
+      # 为什么 severity 是 critical 而①是 warning：①可能是延迟抖动，②是确定性失败，
+      # 每一份都对应一个真实的学生没有分。
+      - alert: ExamGradingFailedBurst
+        expr: sum(increase(exam_grading_failed_total[5m])) >= 3
+        for: 2m
+        labels:
+          severity: critical
+          component: grading
+        annotations:
+          summary: "判分失败在 5 分钟内连涨 {{ $value }} 次，疑似批量失败"
+          description: >-
+            exam_grading_failed_total 在 5 分钟窗口内增加 3 次及以上。
+            GradingConsumer 只在两种情况下计这个数：BusinessException
+            （log: "grading rejected, recordId=..., reason=..."）和其它 Exception
+            （log: "grading failed, recordId=..."）；并发下的正常重复判分走的是
+            AlreadyGradedException，只打 debug、**不计数**。所以这个数涨起来，
+            每一下都是真的没判上。
+            定位顺序：
+            (1) 按 recordId 去日志里捞那两条 error 的完整堆栈，先分辨是「业务拒绝」
+                还是「代码抛异常」——前者基本是数据问题，后者可能是刚发的版本；
+            (2) 把失败的 recordId 拿出来看它们是否同属一场考试：同一场 → 大概率是
+                loadAnswerKey 拿不到答案 key（组卷/导入环节的问题），不是判分代码坏了；
+                跨多场考试 → 怀疑 GradingService.grade 本身或它依赖的 mapper；
+            (3) 看 exam_grading_unscored 是否同时在涨（①是否也已经触发）：
+                同时涨 = 失败没被消化、真的在积压；只有② = 失败被后续重投消化了；
+            (4) 看发布记录：告警起点与发布时间对齐就先怀疑版本，别先怀疑数据。
+            止损/回滚：
+            (a) 确认是数据问题（某场考试答案 key 缺失）→ 补齐 key 后按①的 (b)/(c) 处理
+                存量；注意判分是幂等的（markGraded 的 WHERE status='submitted'），
+                重复投递不会把分数判错，只会被判成 AlreadyGradedException 跳过；
+            (b) 确认是代码问题 → 回滚镜像 tag；
+            (c) 兜底：exam.grading.async=false + 重启，让新交卷不经过 MQ，
+                失败会直接以 HTTP 错误暴露给交卷请求，而不是变成一条静默的日志。
+
+      # ---------------------------------------------------------------------
+      # ③ 抓取不到 —— 前两条的生死前提
+      # ---------------------------------------------------------------------
+      # 为什么必须有这条：①②都是「有数据」时的判断。抓取一旦断了，曲线不再更新，
+      # 图上是一条平线，看上去和「一切正常」完全一样 —— 这是监控系统最经典的
+      # 自我欺骗。up 是 Prometheus 自己产的、不依赖应用吐任何东西，所以它能兜住。
+      #
+      # ⚠️ 本项目的特殊情况：/actuator/prometheus 不在匿名放行名单里，抓取要带令牌。
+      # 一旦令牌过期/被改，抓取会失败 —— 和进程真的挂掉在 up 上**是同一种指纹**
+      # （都是 up==0）。所以这条告警的定位第一步永远是「先分清是没权限还是没进程」：
+      # 手工 curl 一次带令牌和不带令牌的端点，401/403 是鉴权，连接拒绝才是进程。
+      #
+      # for: 2m：一次抓取失败可能只是网络抖动或 GC；连续 2 分钟抓不到才叫。
+      - alert: ExamDown
+        expr: up{job="online-exam"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          component: availability
+        annotations:
+          summary: "抓不到 online-exam 的指标已经 2 分钟（job=online-exam）"
+          description: >-
+            Prometheus 对 job="online-exam" 的抓取连续 2 分钟失败。注意这条
+            **不代表应用一定挂了**，它只说明「我们看不见应用了」。
+            定位顺序：
+            (1) 先分清鉴权还是进程：带令牌 curl -s -o /dev/null -w '%{http_code}'
+                http://<host>:8081/actuator/prometheus
+                返回 401/403 = 令牌过期或 SecurityConfig 改了放行名单；
+                连接拒绝/超时 = 进程或网络真的没了。**本项目最常见的其实是前者**，
+                因为该端点本来就不匿名放行；
+            (2) 若进程在，再检查 /actuator/health（这个是匿名放行的，可用作对照）；
+            (3) 最后看部署侧：容器是否在重启循环（docker ps / 编排平台的事件流）。
+            止损/回滚：
+            (a) 令牌问题 → 更新 Prometheus 的抓取凭据，不动应用；
+            (b) 进程问题 → 重启后观察启动日志（prod profile 缺密钥会拒绝启动，
+                这是 CI 里已验证过的行为，别把「配置缺失」误判成「代码崩了」）；
+            (c) 刚发布过 → 回滚镜像 tag；
+            (d) 长期方案（**尚未做**）：给 Prometheus 单独开一条只读的抓取身份，
+                或把 /actuator/prometheus 限制在内网并放行。现在这条限制写在
+                README §八 第 2 条里，本文件只是如实继承它。
+
+# -----------------------------------------------------------------------------
+# 附：抓取配置大概长什么样（**未实测**，真接时按你们的鉴权方式改）
+# -----------------------------------------------------------------------------
+# 本项目没有交付 prometheus.yml，下面这段只是把「要带令牌」这件事具体化，
+# 免得下一个人以为贴个 targets 就完事了。它没有在任何环境里跑过。
+#
+# scrape_configs:
+#   - job_name: online-exam
+#     metrics_path: /actuator/prometheus
+#     scrape_interval: 15s
+#     static_configs:
+#       - targets: ["host.docker.internal:8081"]
+#     # /actuator/prometheus 不在匿名放行名单里，必须带凭据：
+#     # 若走 JWT，就填 Authorization: Bearer <token>；
+#     # 更正规的做法是给 Prometheus 建一个只读账号，但本项目目前没有这样的角色。
+#     authorization:
+#       type: Bearer
+#       credentials_file: /etc/prometheus/exam-token

@@ -85,6 +85,18 @@ exam:
     # 本地缓存条目上限。没有上界的本地缓存等于内存泄漏 ——
     # 考试 id 会一直增长，迟早把堆吃光。
     local-max-size: 200
+    # ---- 成绩统计缓存（StatsCache）。和卷面缓存不是一套参数，因为数据性质相反 ----
+    # L2（Redis）里统计结果的兜底存活时间。正常路径不靠它保鲜：
+    # 每次判分成功都会主动 evict（GradingService#evictStatsAfterCommit），
+    # 所以 60 秒只覆盖「evict 时 Redis 恰好连不上」这类异常，不是常规陈旧窗口。
+    stats-ttl-seconds: 60
+    # L1（本地 Caffeine）的存活时间，比卷面的 30 秒更短。
+    # 原因：evict 只清得掉本实例的 L1，别的实例判完分这边收不到通知，只能等它过期。
+    # 10 秒 = 跨实例时「老师最多看到 10 秒前的统计」这个上界。
+    # 分数比卷面变得勤，所以这个窗口必须比卷面缓存更小。
+    stats-local-ttl-seconds: 10
+    # 本地统计条目上限。三类统计各占一个 key，单场考试 3 条，200 条够 60 多场同时被看。
+    stats-local-max-size: 200
   auto-submit:
     # 定时任务每 30 秒扫一次超时未交卷的答卷
     fixed-delay-ms: 30000
