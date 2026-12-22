@@ -15,6 +15,7 @@ import com.jiejie.exam.web.BusinessException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -233,8 +234,17 @@ public class ExamSessionService {
     /**
      * 保存（覆盖）一道题的作答。学生端每答一题就自动保存一次，所以这里是 upsert。
      */
+    @Transactional
     public void saveAnswer(Long recordId, Long userId, Long questionId, String answer) {
-        ExamRecord record = requireOwnRecord(recordId, userId);
+        // 事务内先锁住答卷行，交卷的条件 UPDATE 必须等待这次保存完成。
+        // 锁内重新读取状态，避免普通读取后答卷被另一请求交掉再写入答案。
+        ExamRecord record = recordMapper.selectByIdForUpdate(recordId);
+        if (record == null) {
+            throw new BusinessException("答卷不存在: " + recordId);
+        }
+        if (!record.getUserId().equals(userId)) {
+            throw new BusinessException(403, "无权访问他人答卷");
+        }
         if (!RecordStatus.ONGOING.code().equals(record.getStatus())) {
             throw new BusinessException("答卷已提交，不能再修改作答");
         }

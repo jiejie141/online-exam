@@ -23,6 +23,14 @@ public interface ExamRecordMapper extends BaseMapper<ExamRecord> {
             "FROM exam_record WHERE exam_id = #{examId} AND user_id = #{userId}")
     ExamRecord findByExamAndUser(@Param("examId") Long examId, @Param("userId") Long userId);
 
+    /**
+     * 保存作答前锁住答卷行，确保状态校验和答案写入不会与交卷穿插。
+     * 该查询必须在事务中执行，事务提交后才释放行锁。
+     */
+    @Select("SELECT id, exam_id, user_id, status, score, started_at, deadline_at, submitted_at, duration_seconds " +
+            "FROM exam_record WHERE id = #{id} FOR UPDATE")
+    ExamRecord selectByIdForUpdate(@Param("id") Long id);
+
     /** 老师端看"已交卷 / 未交卷"人数。走 idx_record_exam_status(exam_id, status) */
     @Select("SELECT COUNT(*) FROM exam_record WHERE exam_id = #{examId} AND status = #{status}")
     long countByExamAndStatus(@Param("examId") Long examId, @Param("status") String status);

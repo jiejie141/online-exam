@@ -18,8 +18,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.apache.ibatis.annotations.Select;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.lang.reflect.Method;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -219,6 +222,21 @@ class ExamSessionServiceTest {
     // ---------------- 保存作答 ----------------
 
     @Test
+    void 保存作答必须在事务中持有答卷行锁() throws Exception {
+        Method saveAnswer = ExamSessionService.class.getMethod(
+                "saveAnswer", Long.class, Long.class, Long.class, String.class);
+
+        assertTrue(saveAnswer.isAnnotationPresent(Transactional.class),
+                "保存作答的状态校验和答案写入必须处于同一事务，避免与交卷并发穿插");
+
+        Method lockMethod = ExamRecordMapper.class.getMethod("selectByIdForUpdate", Long.class);
+        Select select = lockMethod.getAnnotation(Select.class);
+        assertTrue(select != null, "保存作答必须通过带锁查询读取答卷");
+        assertTrue(String.join(" ", select.value()).toUpperCase().contains("FOR UPDATE"),
+                "保存作答的答卷查询必须持有数据库行锁");
+    }
+
+    @Test
     void 超过截止时间不能再保存作答() {
         ExamRecord record = new ExamRecord();
         record.setId(500L);
@@ -227,9 +245,24 @@ class ExamSessionServiceTest {
         record.setStatus(RecordStatus.ONGOING.code());
         record.setStartedAt(NOW.minusMinutes(70));
         record.setDeadlineAt(NOW.minusMinutes(10));
-        when(recordMapper.selectById(500L)).thenReturn(record);
+        when(recordMapper.selectByIdForUpdate(500L)).thenReturn(record);
 
         assertThrows(BusinessException.class, () -> service.saveAnswer(500L, 7L, 1L, "A"));
+        verify(recordMapper).selectByIdForUpdate(500L);
+    }
+
+    @Test
+    void 持锁读取到已交卷状态时不能再写入答案() {
+        ExamRecord record = new ExamRecord();
+        record.setId(500L);
+        record.setExamId(1L);
+        record.setUserId(7L);
+        record.setStatus(RecordStatus.SUBMITTED.code());
+        record.setDeadlineAt(NOW.plusMinutes(60));
+        when(recordMapper.selectByIdForUpdate(500L)).thenReturn(record);
+
+        assertThrows(BusinessException.class, () -> service.saveAnswer(500L, 7L, 1L, "A"));
+        verify(answerMapper, never()).upsert(anyLong(), anyLong(), org.mockito.ArgumentMatchers.any());
     }
 
     @Test
@@ -241,7 +274,7 @@ class ExamSessionServiceTest {
         record.setStatus(RecordStatus.ONGOING.code());
         record.setStartedAt(NOW);
         record.setDeadlineAt(NOW.plusMinutes(60));
-        when(recordMapper.selectById(500L)).thenReturn(record);
+        when(recordMapper.selectByIdForUpdate(500L)).thenReturn(record);
 
         PaperItem item = new PaperItem();
         item.setId(1L);
@@ -261,7 +294,7 @@ class ExamSessionServiceTest {
         record.setStatus(RecordStatus.ONGOING.code());
         record.setStartedAt(NOW);
         record.setDeadlineAt(NOW.plusMinutes(60));
-        when(recordMapper.selectById(500L)).thenReturn(record);
+        when(recordMapper.selectByIdForUpdate(500L)).thenReturn(record);
 
         PaperItem item = new PaperItem();
         item.setId(1L);
