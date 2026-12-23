@@ -4,6 +4,7 @@ import org.springframework.amqp.core.Binding;
 import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.DirectExchange;
 import org.springframework.amqp.core.Queue;
+import org.springframework.amqp.core.QueueBuilder;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -24,6 +25,9 @@ public class GradingMq {
     public static final String EXCHANGE = "exam.grading.exchange";
     public static final String QUEUE = "exam.grading.queue";
     public static final String ROUTING = "exam.grading";
+    public static final String DEAD_LETTER_EXCHANGE = "exam.grading.dlx";
+    public static final String DEAD_LETTER_QUEUE = "exam.grading.dead.queue";
+    public static final String DEAD_LETTER_ROUTING = "exam.grading.dead";
 
     @Bean
     public DirectExchange gradingExchange() {
@@ -33,11 +37,31 @@ public class GradingMq {
     /** durable=true：Broker 重启后消息不丢。判分消息丢了意味着学生交了卷却没分 */
     @Bean
     public Queue gradingQueue() {
-        return new Queue(QUEUE, true, false, false);
+        return QueueBuilder.durable(QUEUE)
+                .deadLetterExchange(DEAD_LETTER_EXCHANGE)
+                .deadLetterRoutingKey(DEAD_LETTER_ROUTING)
+                .build();
     }
 
     @Bean
     public Binding gradingBinding(Queue gradingQueue, DirectExchange gradingExchange) {
         return BindingBuilder.bind(gradingQueue).to(gradingExchange).with(ROUTING);
+    }
+
+    /** 判分失败的消息进这里等人工处理，不再回到主队列无限重投。 */
+    @Bean
+    public DirectExchange gradingDeadLetterExchange() {
+        return new DirectExchange(DEAD_LETTER_EXCHANGE, true, false);
+    }
+
+    @Bean
+    public Queue gradingDeadLetterQueue() {
+        return QueueBuilder.durable(DEAD_LETTER_QUEUE).build();
+    }
+
+    @Bean
+    public Binding gradingDeadLetterBinding(Queue gradingDeadLetterQueue,
+                                            DirectExchange gradingDeadLetterExchange) {
+        return BindingBuilder.bind(gradingDeadLetterQueue).to(gradingDeadLetterExchange).with(DEAD_LETTER_ROUTING);
     }
 }

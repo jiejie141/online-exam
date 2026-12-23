@@ -22,6 +22,11 @@ const data = ref(null);
 let pollTimer = null;
 
 const score = computed(() => (data.value ? data.value.score : null));
+const passScore = computed(() => (data.value && data.value.passScore != null ? data.value.passScore : null));
+const passed = computed(() => {
+  if (score.value == null || passScore.value == null) return null;
+  return score.value >= passScore.value;
+});
 
 // 把答卷明细按题目对起来。后端给的两份数据是分开的：
 // paper 是按 seq 排的原题（不含答案），answers 是作答与判分结果。
@@ -194,8 +199,8 @@ onBeforeUnmount(() => {
           </div>
           <div>
             <dt>状态</dt>
-            <dd class="sh-pass" :class="score >= 60 ? 'is-pass' : 'is-fail'">
-              {{ score >= 60 ? '已通过' : '未通过' }}
+            <dd class="sh-pass" :class="passed === true ? 'is-pass' : passed === false ? 'is-fail' : ''">
+              {{ passed === true ? '已通过' : passed === false ? '未通过' : '—' }}
             </dd>
           </div>
         </dl>

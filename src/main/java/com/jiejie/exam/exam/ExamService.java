@@ -7,13 +7,19 @@ import com.jiejie.exam.cache.PaperCache;
 import com.jiejie.exam.domain.dto.PageResult;
 import com.jiejie.exam.domain.entity.Exam;
 import com.jiejie.exam.domain.entity.ExamQuestion;
+import com.jiejie.exam.domain.entity.ExamRecord;
 import com.jiejie.exam.domain.entity.Question;
 import com.jiejie.exam.domain.mapper.ExamMapper;
 import com.jiejie.exam.domain.mapper.ExamQuestionMapper;
+import com.jiejie.exam.domain.mapper.ExamRecordMapper;
 import com.jiejie.exam.domain.mapper.QuestionMapper;
+import com.jiejie.exam.exam.importing.ContentHash;
 import com.jiejie.exam.web.BusinessException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -37,22 +43,30 @@ public class ExamService {
     private final ExamQuestionMapper examQuestionMapper;
     private final QuestionMapper questionMapper;
     private final PaperCache paperCache;
+    private final ExamRecordMapper examRecordMapper;
+    private final Clock clock;
     private final ExamAccess examAccess;
 
     public ExamService(ExamMapper examMapper,
                        ExamQuestionMapper examQuestionMapper,
                        QuestionMapper questionMapper,
                        PaperCache paperCache,
+                       ExamRecordMapper examRecordMapper,
+                       Clock clock,
                        ExamAccess examAccess) {
         this.examMapper = examMapper;
         this.examQuestionMapper = examQuestionMapper;
         this.questionMapper = questionMapper;
         this.paperCache = paperCache;
+        this.examRecordMapper = examRecordMapper;
+        this.clock = clock;
         this.examAccess = examAccess;
     }
 
     public Long createExam(String title, String subject, LocalDateTime startAt, LocalDateTime endAt,
                            int durationMinutes, int passScore, Long createdBy) {
+        requireLength(title, 128, "考试标题");
+        requireLength(subject, 64, "科目");
         if (!endAt.isAfter(startAt)) {
             throw new BusinessException("结束时间必须晚于开始时间");
         }
@@ -84,8 +98,9 @@ public class ExamService {
      * 这里捕获 DuplicateKeyException 转成「跳过」而不是报错 ——
      * 老师重复点了两次提交，不该丢一个 500 出来。
      */
+    @Transactional
     public int addQuestions(Long examId, List<Long> questionIds, Integer score, Long teacherId) {
-        Exam exam = examAccess.requireOwned(examId, teacherId);
+        Exam exam = examAccess.requireOwnedForUpdate(examId, teacherId);
         if (!ExamStatus.DRAFT.code().equals(exam.getStatus())) {
             throw new BusinessException("只有草稿状态的考试才能改卷子");
         }
@@ -95,9 +110,8 @@ public class ExamService {
         if (score != null && score <= 0) {
             throw new BusinessException("卷面分值必须大于 0");
         }
-        // 先全部校验、再全部写入。这个方法没有 @Transactional，
-        // 边校验边写的话，列表中间那道"别人的题"会把前几道已经写进库的题留下来，
-        // 卷子变成改了一半的半成品，而调用方只看到一个 403。
+        // 先全部校验、再全部写入。本方法带 @Transactional，
+        // 中途抛异常时前面已插入的题会一起回滚，不会留下改了一半的卷子。
         List<Question> questions = new ArrayList<>();
         for (Long questionId : questionIds) {
             Question q = questionMapper.selectById(questionId);
@@ -141,8 +155,9 @@ public class ExamService {
     }
 
     /** 发布。发布后卷子就固定了，所以这里主动清一次缓存，避免学生拉到旧卷 */
+    @Transactional
     public void publish(Long examId, Long teacherId) {
-        Exam exam = examAccess.requireOwned(examId, teacherId);
+        Exam exam = examAccess.requireOwnedForUpdate(examId, teacherId);
         if (!ExamStatus.DRAFT.code().equals(exam.getStatus())) {
             throw new BusinessException("只有草稿状态才能发布");
         }
@@ -164,14 +179,21 @@ public class ExamService {
         paperCache.evict(examId);
     }
 
+    @Transactional
     public void close(Long examId, Long teacherId) {
-        Exam exam = examAccess.requireOwned(examId, teacherId);
+        Exam exam = examAccess.requireOwnedForUpdate(examId, teacherId);
         ExamStatus current = ExamStatus.of(exam.getStatus());
         if (!current.canTransferTo(ExamStatus.CLOSED)) {
             throw new BusinessException("当前状态不能结束: " + current.code());
         }
         exam.setStatus(ExamStatus.CLOSED.code());
         examMapper.updateById(exam);
+        LocalDateTime now = LocalDateTime.now(clock);
+        for (ExamRecord record : examRecordMapper.findOngoingByExamId(examId)) {
+            LocalDateTime usedUntil = now.isAfter(record.getDeadlineAt()) ? record.getDeadlineAt() : now;
+            int seconds = (int) Math.max(0, Duration.between(record.getStartedAt(), usedUntil).toSeconds());
+            examRecordMapper.markSubmitted(record.getId(), now, seconds);
+        }
     }
 
     /**
@@ -223,6 +245,7 @@ public class ExamService {
             throw new BusinessException("题目必须记录出题老师");
         }
         validateQuestionContent(question);
+        question.setContentHash(ContentHash.of(question.getType(), question.getStem(), question.getOptions()));
         questionMapper.insert(question);
         return question.getId();
     }
@@ -237,6 +260,14 @@ public class ExamService {
      * <p>返回解析好的题型：调用方偶尔还要用它（例如日志里记一笔）。
      */
     private static QuestionType validateQuestionContent(Question question) {
+        requireLength(question.getSubject(), 64, "科目");
+        requireLength(question.getType(), 16, "题型");
+        requireLength(question.getStem(), 1000, "题干");
+        requireLength(question.getAnswer(), 64, "答案");
+        requireLength(question.getSource(), 16, "来源");
+        requireLength(question.getSourceRef(), 255, "来源引用");
+        requireLength(question.getLicense(), 64, "许可信息");
+        requireLength(question.getExternalId(), 128, "外部编号");
         // 答案必须先校验，否则题目进了库才发现判不了分。
         //
         // QuestionType.of 抛的是 IllegalArgumentException，直接漏到
@@ -276,6 +307,12 @@ public class ExamService {
 
         QuestionRule.validate(type, question.getOptions(), question.getAnswer());
         return type;
+    }
+
+    private static void requireLength(String value, int max, String label) {
+        if (value != null && value.length() > max) {
+            throw new BusinessException(label + "超过 " + max + " 字");
+        }
     }
 
 
@@ -332,6 +369,7 @@ public class ExamService {
         existing.setScore(patch.getScore());
         existing.setDifficulty(patch.getDifficulty());
         validateQuestionContent(existing);
+        existing.setContentHash(ContentHash.of(existing.getType(), existing.getStem(), existing.getOptions()));
         questionMapper.updateById(existing);
     }
 

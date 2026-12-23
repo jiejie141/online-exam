@@ -4,6 +4,7 @@ import com.jiejie.exam.security.AuthService;
 import com.jiejie.exam.security.Principal;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -14,14 +15,17 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api")
 public class AuthController {
 
-    public record LoginRequest(@NotBlank String username, @NotBlank String password) {
+    public record LoginRequest(@NotBlank @Size(max = 64) String username,
+                               @NotBlank @Size(max = 128) String password) {
     }
 
     public record LoginResponse(String token, Long userId, String role, String realName) {
     }
 
-    public record CreateUserRequest(@NotBlank String username, @NotBlank String password,
-                                    @NotBlank String realName, @NotBlank String role) {
+    public record CreateUserRequest(@NotBlank @Size(max = 64) String username,
+                                    @NotBlank @Size(max = 128) String password,
+                                    @NotBlank @Size(max = 64) String realName,
+                                    @NotBlank @Size(max = 16) String role) {
     }
 
     private final AuthService authService;
@@ -31,7 +35,7 @@ public class AuthController {
     }
 
     @PostMapping("/auth/login")
-    public ApiResponse<LoginResponse> login(@RequestBody LoginRequest request) {
+    public ApiResponse<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
         AuthService.LoginResult result = authService.login(request.username(), request.password());
         Principal p = result.principal();
         return ApiResponse.ok(new LoginResponse(result.token(), p.userId(), p.role(), p.realName()));

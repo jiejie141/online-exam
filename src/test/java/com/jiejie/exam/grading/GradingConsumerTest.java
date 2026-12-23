@@ -2,12 +2,14 @@ package com.jiejie.exam.grading;
 
 import com.jiejie.exam.web.BusinessException;
 import org.junit.jupiter.api.Test;
+import org.springframework.amqp.AmqpRejectAndDontRequeueException;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -58,7 +60,7 @@ class GradingConsumerTest {
         // BusinessException 现在只承载"真出错"这一种语义
         when(gradingService.grade(100L)).thenThrow(new BusinessException("答卷不存在: 100"));
 
-        assertDoesNotThrow(() -> consumer.onGradingMessage(100L));
+        assertThrows(AmqpRejectAndDontRequeueException.class, () -> consumer.onGradingMessage(100L));
 
         verify(metrics).gradingFailed();
     }
@@ -67,17 +69,17 @@ class GradingConsumerTest {
     void 未预期异常也计入指标() {
         when(gradingService.grade(100L)).thenThrow(new IllegalStateException("连接池断了"));
 
-        assertDoesNotThrow(() -> consumer.onGradingMessage(100L));
+        assertThrows(AmqpRejectAndDontRequeueException.class, () -> consumer.onGradingMessage(100L));
 
         verify(metrics).gradingFailed();
     }
 
     @Test
-    void 任何异常都不抛回Broker() {
-        // 抛回去会让消息无限重投把消费者打满 —— 这是消费者吞异常的原因，
-        // 改成"分开记"之后这个保证不能丢。
+    void 真异常要求不重投并进入死信队列() {
+        // AmqpRejectAndDontRequeueException 是 Spring 的明确信号：不 requeue；
+        // 队列上配了 x-dead-letter-exchange，消息才会被打进死信队列。
         when(gradingService.grade(100L)).thenThrow(new RuntimeException("boom"));
 
-        assertDoesNotThrow(() -> consumer.onGradingMessage(100L));
+        assertThrows(AmqpRejectAndDontRequeueException.class, () -> consumer.onGradingMessage(100L));
     }
 }

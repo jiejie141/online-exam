@@ -27,4 +27,14 @@ public interface ExamMapper extends BaseMapper<Exam> {
             "FROM exam WHERE status = 'published' AND start_at <= #{now} AND end_at > #{now} " +
             "ORDER BY start_at")
     List<Exam> findOngoingExams(@Param("now") LocalDateTime now);
+
+    /**
+     * 锁住考试行再判状态。发布、结束、加题都要先拿这把行锁：
+     * 否则「读了 DRAFT → 另一个请求发布 → 这边继续往卷子里加题」会把题加进已发布的卷子。
+     * 必须在 @Transactional 里调用，事务提交前这条锁不释放。
+     */
+    @Select("SELECT id, title, subject, start_at, end_at, duration_minutes, total_score, pass_score, " +
+            "       status, created_by, created_at " +
+            "FROM exam WHERE id = #{id} FOR UPDATE")
+    Exam selectByIdForUpdate(@Param("id") Long id);
 }

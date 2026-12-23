@@ -305,3 +305,65 @@ describe('作答与保存', () => {
     expect(saveAnswer.mock.calls[0][1]).toBe(100);
   });
 });
+
+describe('服务端时钟校准', () => {
+  it('倒计时按 serverTime 校准，不拿本机快钟当刀', async () => {
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(new Date(2030, 0, 1, 0, 0, 0).getTime());
+    try {
+      startExam.mockResolvedValue({
+        recordId: 7,
+        status: 'ongoing',
+        paper: makePaper(1),
+        deadlineAt: '2030-01-01T00:01:00',
+        serverTime: '2030-01-01T00:00:05'
+      });
+      const wrapper = await mountView();
+      expect(wrapper.find('.clock').text()).toBe('00:55');
+      expect(warningSpy).not.toHaveBeenCalled();
+      wrapper.unmount();
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+});
+
+describe('保存队列', () => {
+  it('同一题的两次保存串行：第一次没回来时第二次不发', async () => {
+    okStart(makePaper(1));
+    let releaseFirst;
+    saveAnswer.mockImplementationOnce(() => new Promise((resolve) => { releaseFirst = resolve; }));
+    const wrapper = await mountView();
+    const radios = wrapper.findAll('.q-card')[0].findAll('input[type="radio"]');
+    await radios[0].setValue(true);
+    await flushPromises();
+    expect(saveAnswer).toHaveBeenCalledTimes(1);
+
+    await radios[1].setValue(true);
+    await flushPromises();
+    expect(saveAnswer).toHaveBeenCalledTimes(1);
+
+    releaseFirst();
+    await flushPromises();
+    expect(saveAnswer).toHaveBeenCalledTimes(2);
+    expect(saveAnswer.mock.calls[1][2]).toBe('B');
+    wrapper.unmount();
+  });
+
+  it('交卷前会等在途的保存完成，不抢跑', async () => {
+    okStart(makePaper(1));
+    let release;
+    saveAnswer.mockImplementationOnce(() => new Promise((resolve) => { release = resolve; }));
+    const wrapper = await mountView();
+    await wrapper.findAll('.q-card')[0].find('input[type="radio"]').setValue(true);
+    await flushPromises();
+
+    await wrapper.find('.bar .el-button').trigger('click');
+    await flushPromises();
+    expect(submitExam).not.toHaveBeenCalled();
+
+    release();
+    await flushPromises();
+    expect(submitExam).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+});

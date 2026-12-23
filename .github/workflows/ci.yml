@@ -1,10 +1,11 @@
 # ===========================================================================
 # CI：每次 push / PR 自动验证
 #
-# 分四个 job，故意拆开 —— 失败时能一眼看出是哪一类问题：
-#   unit    : mvn test（194 条单元测试，纯内存，不依赖任何中间件）
+# 分五个 job，故意拆开 —— 失败时能一眼看出是哪一类问题：
+#   unit    : mvn test（317 条单元测试，纯内存，不依赖任何中间件）
 #   frontend: 前端 vitest 单测 + vite 构建（Node，不装 JDK / 不连数据库）
 #   e2e     : 起真 MySQL / Redis / RabbitMQ，跑 scripts/e2e.sh 与 e2e_check.py
+#   flyway  : 空库跑 Flyway V1–V4，并与 schema.sql 比对最终结构
 #   docker  : 镜像能不能构建出来
 #
 # frontend 单独一个 job 的理由：它一条 Java 代码都不碰，塞进 unit 只会让
@@ -44,7 +45,7 @@ jobs:
   # ---------------------------------------------------------------------
   # 前端单测 + 构建
   #
-  # 为什么要有这个 job：后端 194 条单测全绿，不代表页面上那个按钮点下去
+  # 为什么要有这个 job：后端 317 条单测全绿，不代表页面上那个按钮点下去
   # 不会炸。倒计时、多选答案的拼接、401 之后往哪跳 —— 这些逻辑都在 JS 里，
   # 之前只靠人点。
   #
@@ -121,7 +122,7 @@ jobs:
         run: mvn -B -q dependency:list -DincludeScope=test -DoutputFile=/tmp/deps.txt && head -40 /tmp/deps.txt || true
 
       - name: mvn test
-        # 这 194 条都是纯单元测试（Mockito 打桩），**不加载 Spring 上下文**，
+        # 这 317 条都是纯单元测试（Mockito 打桩），**不加载 Spring 上下文**，
         # 因此严格来说不需要密钥。显式给一个是为了：
         #   1. 万一以后有人加了 @SpringBootTest，不会因为「CI 环境没设变量」而红；
         #   2. 让「密钥从哪来」在 workflow 里是可见的，而不是隐含的。
@@ -146,6 +147,52 @@ jobs:
           name: surefire-java-${{ matrix.java-version }}
           path: target/surefire-reports/
           if-no-files-found: ignore
+
+  flyway:
+    name: Flyway 空库起表（V1–V4 与 schema.sql 对齐）
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: 预热 Maven 依赖（让 flyway_check.sh 的等待留给启动，而不是下载）
+        run: mvn -B -q dependency:go-offline || true
+
+      - name: 空库跑 Flyway V1–V4 并与 schema.sql 对结构
+        env:
+          EXAM_JWT_SECRET: ci-only-secret-please-do-not-reuse-0123456789abcdef
+        run: |
+          mkdir -p target
+          set +e
+          bash scripts/flyway_check.sh > target/flyway-check.log 2>&1
+          rc=$?
+          cat target/flyway-check.log
+          if [ "$rc" -eq 0 ]; then
+            echo "::notice title=flyway_check.sh 通过"
+          else
+            echo "::error title=flyway_check.sh 退出码=${rc}"
+          fi
+          exit $rc
+
+      - name: 上传日志（失败时才有用）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: flyway-logs
+          path: |
+            target/flyway-check.log
+            target/flyway-app.log
+            target/flyway-shape-actual.txt
+            target/flyway-shape-expected.txt
+            target/flyway-shape.diff
+          if-no-files-found: ignore
+          retention-days: 7
 
   e2e:
     name: 端到端（真 MySQL / Redis / RabbitMQ）

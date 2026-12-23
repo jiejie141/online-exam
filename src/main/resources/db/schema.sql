@@ -7,6 +7,7 @@
 --    索引多了会拖慢交卷。
 -- 3. 需要"恰好一次"的地方交给唯一索引裁决：一个学生一场考试只应有一条记录，
 --    一道题在一份答卷里只应有一条作答 —— 都靠唯一键挡住，不靠应用层先查后插。
+-- 4. 这份 schema.sql 应与 db/migration 的 V1–V4 跑完结果一致，scripts/flyway_check.sh 会空库跑一遍并比对结构。
 
 CREATE DATABASE IF NOT EXISTS online_exam
   DEFAULT CHARACTER SET utf8mb4 DEFAULT COLLATE utf8mb4_0900_ai_ci;
@@ -82,7 +83,9 @@ CREATE TABLE IF NOT EXISTS exam (
   created_at       DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
   -- 定时任务扫描"该关的考试"：WHERE status='published' AND end_at <= ?
-  KEY idx_exam_status_end (status, end_at)
+  KEY idx_exam_status_end (status, end_at),
+  -- 老师端考试列表分页：WHERE created_by=? ORDER BY start_at DESC
+  KEY idx_exam_created_start (created_by, start_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- ---------- 试卷组成（考试 ↔ 题目） ----------
@@ -112,6 +115,8 @@ CREATE TABLE IF NOT EXISTS exam_record (
   deadline_at      DATETIME(3) NOT NULL,
   submitted_at     DATETIME(3) NULL,
   duration_seconds INT         NULL,
+  -- 最后一次变更时间，判分重试排查用
+  updated_at       DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '最后一次变更时间，判分重试排查用',
   PRIMARY KEY (id),
   -- 一个学生一场考试只能有一条记录：重复交卷、页面刷新重进都靠它挡住
   UNIQUE KEY uk_record_exam_user (exam_id, user_id),

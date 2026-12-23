@@ -73,10 +73,10 @@ describe('401 的处理', () => {
     });
   });
 
-  it('已经在登录页时不再重复 push（否则会自己跳自己）', async () => {
+  it('已经在登录页时不再重复 push，并把后端的真实原因给用户（密码错不是登录失效）', async () => {
     currentRoute.value = { name: 'login', fullPath: '/login' };
-    respondWith({ status: 401, data: {} });
-    await expect(http.get('/x')).rejects.toThrow();
+    respondWith({ status: 401, data: { message: '用户名或密码错误' } });
+    await expect(http.get('/x')).rejects.toThrow('用户名或密码错误');
     expect(authMock.clear).toHaveBeenCalled();
     expect(routerPush).not.toHaveBeenCalled();
   });

@@ -40,6 +40,8 @@ const flashId = ref(null);
 let tickTimer = null;
 let ws = null;
 let flashTimer = null;
+let serverOffsetMs = 0;
+const saveChains = new Map();
 
 const answeredCount = computed(
   () => paper.value.filter((q) => {
@@ -73,11 +75,11 @@ function pad2(n) {
 // 本地倒计时只是「显示」：每 30 秒从 deadlineAt 重算一次，而不是简单自减。
 // 简单自减在页面被切到后台时会被浏览器节流，回来就慢了一大截；
 // 用「截止时刻 - 当前时刻」重算，节流再厉害也不会漂。
-function tick() {
+function tick(allowAutoSubmit = true) {
   const d = parseLocal(deadlineAt.value);
   if (!d) return;
-  remaining.value = Math.floor((d.getTime() - Date.now()) / 1000);
-  if (remaining.value <= 0 && !submitted.value && !submitting.value) {
+  remaining.value = Math.floor((d.getTime() - (Date.now() + serverOffsetMs)) / 1000);
+  if (remaining.value <= 0 && allowAutoSubmit && !submitted.value && !submitting.value) {
     ElMessage.warning('考试时间已到，正在自动交卷');
     doSubmit(true);
   }
@@ -129,6 +131,8 @@ async function load() {
     }
     paper.value = result.paper || [];
     deadlineAt.value = result.deadlineAt;
+    const serverNow = parseLocal(result.serverTime);
+    if (serverNow) serverOffsetMs = serverNow.getTime() - Date.now();
     // 每道题先按空白初始化，再用服务端带回来的已存作答覆盖。
     // 这一行不是可有可无的：没有它，刷新页面 / 换设备重进之后，
     // 界面会把已经存进 exam_answer 的答案全部显示成没答，
@@ -142,7 +146,7 @@ async function load() {
     for (const q of paper.value) {
       answers.value[q.id] = saved.has(q.id) ? saved.get(q.id) : '';
     }
-    tick();
+    tick(false);
     tickTimer = setInterval(tick, 30000);
     connectWs();
   } catch (e) {
@@ -159,16 +163,31 @@ async function load() {
 // 断网、浏览器崩溃、误关标签页都会让整场作答消失，
 // 而每题的答案本来就是一个独立的小请求，逐题保存的代价很低。
 // 后端这个接口是 upsert，重复调用是覆盖，所以这里不需要防抖到「只发一次」。
-async function persist(q) {
-  if (!recordId.value || submitted.value) return;
+function persist(q) {
+  if (!recordId.value || submitted.value) return Promise.resolve();
   const value = answers.value[q.id] || '';
-  savingIds.value.add(q.id);
-  try {
-    await saveAnswer(recordId.value, q.id, value);
-  } catch (e) {
-    ElMessage.error('第 ' + q.seq + ' 题保存失败：' + e.message);
-  } finally {
-    savingIds.value.delete(q.id);
+  const id = q.id;
+  savingIds.value.add(id);
+  const prev = saveChains.get(id) || Promise.resolve();
+  const next = prev.catch(() => {}).then(async () => {
+    try {
+      await saveAnswer(recordId.value, id, value);
+    } catch (e) {
+      ElMessage.error('第 ' + q.seq + ' 题保存失败：' + e.message);
+    } finally {
+      if (saveChains.get(id) === next) {
+        savingIds.value.delete(id);
+        saveChains.delete(id);
+      }
+    }
+  });
+  saveChains.set(id, next);
+  return next;
+}
+
+async function waitForPendingSaves() {
+  while (saveChains.size > 0) {
+    await Promise.allSettled(Array.from(saveChains.values()));
   }
 }
 
@@ -202,6 +221,7 @@ async function doSubmit(auto) {
   if (submitting.value || submitted.value) return;
   submitting.value = true;
   try {
+    await waitForPendingSaves();
     const result = await submitExam(recordId.value);
     submitted.value = true;
     if (result.score !== null && result.score !== undefined) {

@@ -5,9 +5,10 @@
 一个能真的从头考到尾的考试系统：老师出题组卷发布，学生在时间窗内进入考试、答题、交卷，
 系统自动判分并给出成绩分布和逐题正确率。
 
-CI 上四个 job 都跑真东西：单元测试在 Java 17 / 21 双版本上跑，
+CI 上五个 job 都跑真东西：单元测试在 Java 17 / 21 双版本上跑，
 前端 job 跑 Vitest（倒计时、多选答案拼接、401 跳转这些都在 JS 里）并真构建一次，
 e2e job 连真 MySQL / Redis / RabbitMQ 跑完整流程（含判分延迟实测），
+flyway job 从空库起应用、只让 Flyway 跑完 V1–V4，再和 schema.sql 比对最终结构，
 docker job 真的构建镜像，验证「缺密钥就拒绝启动」，并且把 jar 从镜像里抠出来
 确认前端页面确实被打进去了（前端产物不进 git，是 Dockerfile 里现构建的，
 这一环断了的话镜像照样构建成功、健康检查照样绿，只是打开是 404）。
@@ -110,7 +111,7 @@ bash scripts/bench.sh        # 取卷吞吐 A/B 压测
 ```bash
 cd web
 npm ci            # 严格按 package-lock.json 装，版本与 CI 一致
-npm test          # Vitest：43 条前端单测
+npm test          # Vitest：46 条前端单测
 npm run build     # 产物写到 ../src/main/resources/static/
 ```
 
@@ -494,20 +495,21 @@ ANSI 颜色码会让 `grep` 把日志文件判成二进制、只回一句 `Binar
 mvn test
 ```
 
-304 条，全部为单元测试 / Mockito 打桩测试 / 反射静态检查，不依赖任何外部中间件
+317 条，全部为单元测试 / Mockito 打桩测试 / 反射静态检查，不依赖任何外部中间件
 （数字取自最近一次 `mvn -o test` 的实际输出，不是估算）：
 
 | 测试类 | 条数 | 覆盖 |
 |---|---|---|
 | `GradingRuleTest` | 13 | 单选/多选/判断的满分、漏选半分、错选、顺序无关、空答案、题目没配答案 |
 | `GradingServiceTest` | 9 | 总分累加、重复判分返回原分、未交卷不判、并发下回滚、题目被移出卷子、**判分后让统计缓存失效（且在事务提交之后）**、并发重复判分时不清缓存 |
-| `GradingConsumerTest` | 5 | 正常重复静默、真失败计指标、异常不逃回 Broker |
-| `ExamSessionServiceTest` | 26 | 截止时间三种边界、未发布/未开考、重复进入（含已交卷后的状态）、**重复进入带回已存作答**、首次进场不多查一次库、并发进场撞键、超时不能存答案、卷外题不能存、重复交卷、投递失败降级、用时口径、越权访问 |
+| `GradingConsumerTest` | 5 | 正常重复静默、真失败计指标、真失败不重投并进死信队列 |
+| `ExamSessionServiceTest` | 30 | 截止时间三种边界、未发布/未开考、重复进入（含已交卷后的状态）、**重复进入带回已存作答**、首次进场不多查一次库、并发进场撞键、超时不能存答案、卷外题不能存、重复交卷、投递失败降级、用时口径、越权访问、**同步判分抛异常不 500（回 submitted 给 sweep 兜底）**、**AlreadyGraded 后重读结果** |
 | `StatsCacheTest` | 15 | TTL 抖动边界、L1 命中不出网、Redis 命中回填 L1、空结果照常缓存、`evict` 三类一起清且两层都清、坏 JSON 自删、Redis 读写挂掉时降级而不抛给接口、多实例下 L1 的最长陈旧窗口 |
 | `PaperCacheTest` | 19 | TTL 抖动边界、空值哨兵、坏数据自删、抢锁、Redis 挂掉时的降级、L1 命中不碰 Redis、空卷面也写 L1、Redis 命中回填 L1、evict 两层都清、多实例下 L1 的最长不一致窗口 |
 | `JwtUtilTest` | 6 | 签发/解析、角色与 userId 往返、过期、篡改、错密钥 |
-| `AuthServiceTest` | 6 | 登录不泄露用户名是否存在、角色白名单、建账号并发撞唯一键 |
-| `GradingSweepJobTest` | 3 | 漏判数进指标、**显式刷 0**、扫描失败不搞死调度线程 |
+| `AuthServiceTest` | 8 | 登录不泄露用户名是否存在、**用户名不存在也走一次 BCrypt**、**失败 5 次锁 15 分钟（429）**、角色白名单、建账号并发撞唯一键 |
+| `LoginAttemptGuardTest` | 2 | 连败 5 次锁定 15 分钟、窗口外旧失败不计、成功登录清零 |
+| `GradingSweepJobTest` | 5 | 漏判数进指标、**显式刷 0**、扫描失败不搞死调度线程、按批重判、单条失败不影响其他 |
 | `ExamCloseJobTest` | 3 | 到点关考、**一场失败不跳过剩下几场** |
 | `CountdownHandlerTest` | 12 | 未进场不让连、到点推 0 而不是负数、推送失败摘连接、广播与在线数 |
 | `StateMachineTest` | 5 | 题型/考试/答卷三种枚举的迁移规则 |
@@ -516,7 +518,7 @@ mvn test
 | `PaperItemTest` | 5 | 卷面 DTO 无 `answer` 字段（字段反射 + 序列化双重检查）、该有的字段一个不少、判断题不发 options |
 | `MapperAliasTest` | 5 | 统计 SQL 的每个 `AS` 别名都能落到对应 DTO 的字段上（见下面第 1 条：这是唯一一个不连库却能抓到 SQL 列名错误的测试） |
 | `ExamAccessTest` | 4 | 老师端归属闸门：自己的考试返回原对象、别人的 403 而非 404、不存在 400、`created_by` 为空时拒绝而不是放行 |
-| `ExamServiceTest` | 30 | 别人不能往他人卷子里加题/发布/结束（且一行都没写进去）、不能把别人的题目加进自己卷子（列表里夹一道就一道都不写）、总分按卷面累加、及格线高于总分拒绝发布、空卷拒绝发布、题目必须有出题老师；**非法题型回 400 而不是 500**、负分/0 分/未填分值的题拒绝入库、难度为负拒绝、负及格线拒绝建考试、组卷时把分值覆盖成负数拒绝、题库里分值就是负数的脏题不能进卷子 |
+| `ExamServiceTest` | 33 | 别人不能往他人卷子里加题/发布/结束（且一行都没写进去）、不能把别人的题目加进自己卷子（列表里夹一道就一道都不写）、总分按卷面累加、及格线高于总分拒绝发布、空卷拒绝发布、题目必须有出题老师；**非法题型回 400 而不是 500**、负分/0 分/未填分值的题拒绝入库、难度为负拒绝、负及格线拒绝建考试、组卷时把分值覆盖成负数拒绝、题库里分值就是负数的脏题不能进卷子、**手动结束考试会把进行中答卷收卷**、**标题/题干超列宽拒绝** |
 | `PaperAccessTest` | 6 | 没进过这场考试取不到卷面（且此时既不查库也不查缓存）、进过之后可以取、别人的答卷不因 examId 相同对我开放、考试不存在与没进过给同一个回答、进场自己取卷不受影响、交卷后仍能取原题渲染成绩单 |
 | `StatsServiceTest` | 12 | 四个统计接口都过归属校验、没人判分时补 0 而不是空指针（avg/max/min 保持 null）、交卷进度把 graded 也算作已交、命中缓存不查库、未命中后回填、**补好的 0 也要进缓存**、**权限校验在缓存之前（缓存不能绕过归属）**、分布与正确率都走缓存、**进度不缓存** |
 | `JobLockTest` | 7 | 抢到锁才执行、抢不到返回 null 不执行、**Redis 挂了照样执行（降级无锁）**、执行完释放、抛异常也释放、释放要校验 token（不删别人的锁）、TTL 会过期 |
@@ -532,7 +534,7 @@ mvn test
 ### 前端单测
 
 ```bash
-cd web && npm test      # vitest run，43 条
+cd web && npm test      # vitest run，46 条
 ```
 
 | 文件 | 条数 | 覆盖 |
@@ -541,7 +543,7 @@ cd web && npm test      # vitest run，43 条
 | `src/views/student/ExamTakingView.test.js` | 15 | 答题卡三色与点击跳转、标记不影响作答、交卷弹窗列出未答题号、加载失败停在答题页而不把人送回列表、点重试真的重发、多选先排序再提交、每答一题立刻落库、**刷新后按服务端作答回填（含没有 answers 字段时的兜底）** |
 | `src/api/http.test.js` | 10 | 拆 `ApiResponse` 壳、code 非 0 不混进成功分支、401 先清会话再带 `redirect` 回跳、登录页上不重复 push、超时给中文文案、有 token 才带 `Bearer` |
 
-改版时这 43 条一条没改就全绿 —— 因为它们钉的是行为（点第 3 格要跳到第 3 题、
+改版时这 46 条一条没改就全绿 —— 因为它们钉的是行为（点第 3 格要跳到第 3 题、
 弹窗要列出未答题号），不是 CSS。视觉部分靠浏览器截图验收，不靠断言。
 
 这几条都是**会让页面出错的逻辑**，不是「渲染出来了就算过」的快照测试。写完做过变异验证：
@@ -567,12 +569,16 @@ cd web && npm test      # vitest run，43 条
    按 MyBatis 的规则转成驼峰，再核对 DTO 上确实有那个字段。
    它不执行 SQL、不连数据库，但能挡住这一类错误，而且是**全覆盖**的 ——
    以后再加统计 SQL，别名写错会直接红在 `mvn test`。
-2. **判分失败不会自动重试 —— 但会被发现。** 消费者吞掉异常不抛回 Broker
-   （抛回去会无限重投），所以失败不会自愈。要做对需要死信队列 + 重试计数。
+2. **判分失败会自动做有限重试，永久失败进死信队列。** `GradingConsumer` 真失败时抛
+   `AmqpRejectAndDontRequeueException` 不 requeue；`exam.grading.queue` 配了
+   `x-dead-letter-exchange=exam.grading.dlx`，消息会落到 `exam.grading.dead.queue` 留证据；
+   `AlreadyGradedException` 只记 debug，不进死信。
+   `GradingSweepJob` 每 30 秒把 `status='submitted' AND score IS NULL`
+   的记录数写进 `exam_grading_unscored`，并取最多 20 条直接调 `GradingService.grade` 重判一次。
+   重判走与 MQ 消费者同一个入口，幂等仍由 `markGraded` 的条件 UPDATE 兜底；单条失败只记日志和
+   指标 `exam_grading_failed_total`，不影响这一批其它记录。没有重试计数 ——
+   死信队列留最后一次失败的消息，永久失败还会继续留在指标里，需要人看。
 
-   不过"发现"这一半已经落地了：`GradingSweepJob` 每 30 秒数一遍
-   `status='submitted' AND score IS NULL` 的记录，写进指标
-   `exam_grading_unscored`（另外 `exam_grading_failed_total` 记失败累计）。
    两者在 `/actuator/prometheus` 上 —— **这个数持续大于 0 就说明有卷子卡住了**。
 
    ⚠️ 该端点**不在**匿名放行名单里（只有 `/actuator/health` 和 `/actuator/info` 是），
@@ -583,8 +589,8 @@ cd web && npm test      # vitest run，43 条
    在此之前这里写的是"靠 score IS NULL 的记录数去发现漏判"，但那个查询
    **并不存在**，只是注释里的承诺；而且消费者把"并发下的正常重复判分"和
    "真的判不了分"当成同一种异常一起吞成 warn —— 后者永远不会有人发现。
-   现在两者分开：正常重复静默，真失败计指标 + error 级日志。
-   **失败仍然不会自愈，但它不再是静默的。**
+   现在两者分开：正常重复静默，真失败计指标 + error 级日志，并由上面的
+   GradingSweepJob 小批重判 —— 失败不再是静默的，也不再只能等人处理。
 
    告警规则写在 `deploy/prometheus-alerts.yml`（三条：卷子卡住 / 判分失败在涨 / 应用掉线），
    `AlertRulesTest` 守着「规则引用的指标名必须真的存在」——这类错误的后果不是加载报错，
@@ -611,11 +617,11 @@ cd web && npm test      # vitest run，43 条
    **最后这条不是多余的**：前端产物不进 git，镜像里那份是 Dockerfile 的 node 阶段
    现构建再 COPY 的，这一环断了的话镜像照样构建成功、容器照样起、健康检查照样绿，
    只是打开是 404 —— 没有任何一条断言会碰到它。
-10. **前端只有单测，没有端到端。** Vitest 43 条钉住的是纯逻辑与组件行为：
+10. **前端只有单测，没有端到端。** Vitest 46 条钉住的是纯逻辑与组件行为：
     倒计时用字段构造而不是 `new Date(s)`（差 8 小时那个坑）、多选答案先排序再拼
     （`DAC` 与 `ACD` 必须是同一个答案）、401 之后清 store 并带 `redirect` 回跳、
     答题卡 / 交卷弹窗 / 加载失败三态。**没有 Playwright**，所以「后端改坏了但
-    前端单测仍然绿」这种情况抓不到 —— 接口契约靠后端 304 条单测与 e2e 脚本兜。
+    前端单测仍然绿」这种情况抓不到 —— 接口契约靠后端 317 条单测与 e2e 脚本兜。
 11. **Element Plus 是深路径按需引入，不是官方 resolver。** 一开始按文档配
     `unplugin-vue-components` 的 `ElementPlusResolver`，产物一点没瘦：它在
     element-plus 2.x 上解析到的是 `element-plus/es` 这个 barrel，而 barrel 里的
@@ -655,7 +661,7 @@ src/main/java/com/jiejie/exam/
 ├── job/
 │   ├── AutoSubmitJob.java             超时自动收卷（30s 一轮）
 │   ├── ExamCloseJob.java              到点关考
-│   ├── GradingSweepJob.java           漏判扫描，写指标
+│   ├── GradingSweepJob.java           漏判扫描 + 小批重判
 │   └── JobLock.java                   Redis 抢锁；**抢不到跳过、Redis 挂了照跑**
 ├── security/                          JWT + Spring Security + 登录
 ├── stats/StatsService.java
@@ -674,18 +680,26 @@ src/main/resources/
 └── db/
     ├── schema.sql                     建表（每个索引都注明服务哪条查询）
     ├── seed.sql                       演示数据（重复执行会先清空业务表，保证结果一致）
-    └── migration/                     Flyway V1 基线 / V2 补列 / V3 老师端列表索引
+    └── migration/                     Flyway V1 基线 / V2 补列 / V3 老师端列表索引 / V4 题目来源与去重
 
 deploy/
 └── prometheus-alerts.yml              判分链路三条告警规则（**没在真 Prometheus 上加载过**，见文档头部）
 
 docs/
 ├── ALERT-DRILL.md                     「判分链路卡住」的故障演练：指标 → 告警 → 定位 → 止损，逐节标注证据强度
+├── JAVA-INTERVIEW-HIGH-FREQUENCY.md   Java 面试高频 60 题：题目 → 答题要点 → 追问
+├── AI-INTERVIEW-QUESTIONS.md          AI / Agent / RAG 面试 50 题
+├── STUDY-JAVA-BACKEND.md              技术栈全部知识点（16 章）
+├── STUDY-JAVA-GAPS.md                 Java 八股补漏
+├── INTERVIEW-PLAN.md                  面试准备计划
+├── INTERVIEW-PREP.md                  online-exam 面试讲述指南
+├── RESUME-FACTCHECK.md                简历事实核对
 └── ...                                （其余为刷题/面经类文档，与运行时无关）
 
 scripts/
 ├── e2e.sh                             一条命令跑完端到端
 ├── e2e_check.py                       接口校验 + 判分延迟实测
+├── flyway_check.sh                    空库跑 Flyway V1–V4，并与 schema.sql 比对最终结构
 ├── bench.sh                           取卷吞吐 A/B（Redis 开 / 停）
 └── bench_paper.py                     压测客户端（每线程长连接）
 

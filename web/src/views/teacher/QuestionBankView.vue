@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, onMounted, computed } from 'vue'
+import { ref, reactive, onMounted, computed, watch } from 'vue'
 import { ElMessage, ElMessageBox } from '@/utils/feedback'
 import { listQuestions, createQuestion, updateQuestion, deleteQuestion, importQuestions } from '@/api'
 import SkeletonBlock from '@/components/SkeletonBlock.vue'
@@ -28,6 +28,10 @@ const importText = ref('');
 const importBusy = ref(false);
 const importReport = ref(null);
 const importPreviewed = ref(false);
+watch(importText, () => {
+  importPreviewed.value = false;
+  importReport.value = null;
+});
 
 const form = reactive({
   subject: '',

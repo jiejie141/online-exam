@@ -552,8 +552,10 @@ Producer → Exchange → (Binding + Routing Key) → Queue → Consumer
 
 **正确做法**：捕获异常记日志 + 指标；需要重试走死信队列 + 延迟重试。
 
+**本项目**：真失败抛 `AmqpRejectAndDontRequeueException` 不 requeue，经队列的 `x-dead-letter-exchange` 进 `exam.grading.dead.queue`；`GradingSweepJob` 每 30 秒再扫最多 20 条 `submitted` 且 `score IS NULL` 的记录重判一次。
+
 **面试答法**：
-> 消费者不能把异常抛回 Broker —— 会无限重投。我的做法是捕获后记指标，另外起一个定时任务扫描「已交卷但没分数」的记录。**失败不会自愈，但它不再是静默的。**
+> 消费者不能把异常抛回 Broker —— 会无限重投。真失败我抛 AmqpRejectAndDontRequeueException（不 requeue）让消息进死信队列；同时定时任务扫「已交卷但没分数」的记录、最多 20 条重判一次，配合 exam_grading_unscored Gauge 告警。**失败不会自愈，但它不再是静默的，也不再丢。**
 
 ## 8.5 死信队列
 
@@ -965,15 +967,15 @@ if (asyncGrading && gradingProducer.trySend(sessionId)) {
 **错误做法**：消费者捕获异常后抛回 Broker → **立刻重投** → 无限循环 → CPU 打满。
 
 **正确做法**：
-1. 捕获异常，记日志 + 记指标（不抛回 Broker）
-2. 另起**定时任务扫描**「已交卷但没有分数」的记录
+1. 真失败抛 `AmqpRejectAndDontRequeueException`（不 requeue），队列配 x-dead-letter-exchange 进 `exam.grading.dead.queue`
+2. 另起**定时任务扫描**「已交卷但没有分数」的记录，最多 20 条重判一次
 3. 暴露 `exam_grading_unscored` Gauge 作为告警线
 
 **代码注释原话**：
 > 失败不会自愈，但它不再是静默的。
 
 **面试怎么讲（这段是加分项）**：
-> 异步判分我做了降级：MQ 发不出去就同步判，用户至少能交卷。消费者这边我没让它把异常抛回 Broker —— 那会无限重投把 CPU 打满。我改成捕获后记指标，另外起一个定时任务扫「已交卷但没分数」的记录，同时暴露一个 Gauge 做告警。失败不会自愈，但它不再是静默的。
+> 异步判分我做了降级：MQ 发不出去就同步判，用户至少能交卷。消费者这边真失败我抛 AmqpRejectAndDontRequeueException 不 requeue，消息进死信队列；同时捕获后记指标，另外起一个定时任务扫「已交卷但没分数」的记录，最多 20 条重判一次，并暴露一个 Gauge 做告警。失败不会自愈，但它不再是静默的。
 
 ## 16.5 倒计时以服务端为准 ★★
 

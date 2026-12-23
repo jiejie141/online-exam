@@ -41,7 +41,15 @@ public class ExamAccess {
      * @throws BusinessException 不存在（400）或不属于当前老师（403）
      */
     public Exam requireOwned(Long examId, Long teacherId) {
-        Exam exam = examMapper.selectById(examId);
+        return checkOwned(examMapper.selectById(examId), examId, teacherId);
+    }
+
+    /** 跟 {@link #requireOwned} 同一套归属判定，只是读的时候带行锁（须在事务中调用）。 */
+    public Exam requireOwnedForUpdate(Long examId, Long teacherId) {
+        return checkOwned(examMapper.selectByIdForUpdate(examId), examId, teacherId);
+    }
+
+    private Exam checkOwned(Exam exam, Long examId, Long teacherId) {
         if (exam == null) {
             // 400 而不是 404：和项目里其它「查不到」的地方口径一致
             throw new BusinessException("考试不存在: " + examId);

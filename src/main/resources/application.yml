@@ -103,6 +103,11 @@ exam:
     batch-size: 200
 
 management:
+  health:
+    redis:
+      enabled: false
+    rabbit:
+      enabled: false
   endpoints:
     web:
       exposure:

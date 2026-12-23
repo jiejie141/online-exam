@@ -3,6 +3,8 @@
 > 本文是一次**演练记录**，不是计划书。演练的意思是：沿着真实代码把「指标 → 告警 → 定位 → 止损/回滚」走一遍，把每一步会看到什么、该做什么写死到可以照着做。
 >
 > **先说清楚这次没有做什么**：本轮**没有**启动 Prometheus，**没有**把 `deploy/prometheus-alerts.yml` 加载到任何真实 Prometheus 实例上，**没有**人为注入过一次真实故障（没杀消费者、没停 RabbitMQ、没造一份判分失败的答卷），也**没有**真的重投过一条 MQ 消息。所有「你会看到 X」都是**从代码读出来的**，不是**从监控上看出来的**。下面每一节都标了证据强度，完整的强弱对照见第 0 节。
+>
+> **事后更新（2026-12-23，第二轮修复）**：本文记录的是首轮演练时点。当时列为缺口的死信队列后来已补上：`GradingConsumer` 对真失败抛 `AmqpRejectAndDontRequeueException`（不 requeue），`exam.grading.queue` 经 `x-dead-letter-exchange=exam.grading.dlx` 路由到 `exam.grading.dead.queue`；`GradingSweepJob` 每 30 秒最多重判 20 条 `submitted` 且 `score IS NULL` 的记录。正文里「没有死信队列」「消息已 ack 掉」等表述都是首轮时点的状态，以本注为准。
 
 ---
 
@@ -155,7 +157,7 @@ grep "grading skipped (already graded)" app.log | tail -20
 
 还有一个成功路径的日志，定位时特别有用：`graded recordId={} score={}`（info）。**如果它完全消失**，说明消费者停止工作了，比任何 error 都更能说明问题。
 
-> ⚠️ 重要机制：消费者**不会**把异常抛回 Broker。类注释写明了原因 —— AUTO 确认模式下抛回去会无限重投，把消费者打满。代价是：**消息已经被 ack 掉了，队列里不会留痕。** 所以失败之后队列深度是 0，你看队列看不出任何异常。这就是为什么必须有 `failed_total` 这个指标 —— 它是这条链路上唯一记录「曾经有过消息且判失败了」的地方。下一步（死信队列）还没做，这是已知缺口。
+> ⚠️ 重要机制（首轮时点，第二轮已改为抛 `AmqpRejectAndDontRequeueException` 进死信队列）：消费者**不会**把异常抛回 Broker。类注释写明了原因 —— AUTO 确认模式下抛回去会无限重投，把消费者打满。代价是：**消息已经被 ack 掉了，队列里不会留痕。** 所以失败之后队列深度是 0，你看队列看不出任何异常。这就是为什么必须有 `failed_total` 这个指标 —— 它是这条链路上唯一记录「曾经有过消息且判失败了」的地方。下一步（死信队列）还没做，这是已知缺口。（第二轮已补，见文首更新注。）
 
 ### 第 4 步：RabbitMQ 队列深度 —— 分清「消费者死了」还是「消息没进来」
 
@@ -236,7 +238,7 @@ docker pull <your-registry>/online-exam:<上一个 tag>
 2. `AlertRulesTest` 用**真实的** `PrometheusMeterRegistry` 注册 `GradingMetrics` 再 `scrape()`，确认 `exam_grading_unscored` 和 `exam_grading_failed_total` 确实以这两个名字被暴露出来 —— 「点号 → 下划线 + Counter 加 `_total`」这条命名映射不是猜的，是被渲染结果钉住的。
 3. `AlertRulesTest` 解析 `deploy/prometheus-alerts.yml`，确认三条规则引用的每个 `exam_*` 指标都在源码里注册过。并且有一条自检用例：往一份篡改过的规则文本里塞 `exam_grading_nonexistent`，断言它会被判成「不存在」—— 证明这个断言真的能红，不是永远通过的空壳。
 4. 确认了 `/actuator/prometheus` **不在**匿名放行名单（`SecurityConfig.java:46` 只放行 `/actuator/health`、`/actuator/info` 等），所以所有「用 curl 抓一下」的地方都得带令牌。
-5. 确认了仓库里**没有** regrade 端点、**没有**死信队列、**没有** MessageConverter 配置。
+5. 确认了仓库里**没有** regrade 端点、**没有**死信队列、**没有** MessageConverter 配置（首轮时点；第二轮已加死信队列，见文首更新注）。
 
 **没跑的（推断/文档推演）：**
 
@@ -300,7 +302,7 @@ docker pull <your-registry>/online-exam:<上一个 tag>
 2. **故障态没有任何自动化验证。** `AlertRulesTest` 能证明「名字对」，证明不了「数字会变」。要么给 `GradingMetrics` 加一个单测式的「失败一次 → Counter +1、刷一次 → Gauge 变」的断言（这个其实很容易，`GradingSweepJobTest` 已经有类似结构），要么做一次真的故障注入。前者便宜、后者可信，别两个都不做。
 3. **`/actuator/prometheus` 需要令牌，抓取配置至今不存在。** README §八 第 2 条自认「指标已经在了，离有人盯着看还差一个抓取配置」。本次也没有交付 `prometheus.yml`（只在规则文件末尾放了段**未实测**的注释示例），因为交付它意味着承诺一个能跑的环境，而本轮跑不了。这条限制必须一直写着，不能因为有了 alerts 文件就假装链路通了。
 4. **`up` 告警分不清「没权限」和「进程挂了」。** 这是第 3 条的直接后果。规则里已经写了「定位第一步是手工 curl 一次看 401 还是连接拒绝」，但那是把诊断成本转嫁给深夜被叫起来的人。**根治办法**：给 Prometheus 一个独立的、只读的抓取身份，或把该端点限制在内网放行。这是配置工作，不是代码工作。
-5. **没有死信队列。** `GradingConsumer` 的类注释自己写着「下一步死信队列」。现在的取舍是「宁可丢消息也不能无限重投」，代价是失败的消息彻底消失、只能靠 `failed_total` 知道「有过」。第 7 节表里 A 行的「队列 0 / Consumers > 0」看起来无害，实际是「消息已经没了」。
+5. **没有死信队列（第二轮已补）。** `GradingConsumer` 的类注释自己写着「下一步死信队列」。当时的取舍是「宁可丢消息也不能无限重投」，代价是失败的消息彻底消失、只能靠 `failed_total` 知道「有过」。第 7 节表里 A 行的「队列 0 / Consumers > 0」看起来无害，实际是「消息已经没了」。第二轮已补：真失败抛 `AmqpRejectAndDontRequeueException` 不 requeue → `exam.grading.dead.queue`，`GradingSweepJob` 每 30 秒最多重判 20 条。
 6. **`async` 是启动期注入，止损要重启。** 意味着「切同步」这个最便宜的止损动作，实际代价是**一次重启**（几秒到几十秒不可用）。要降到零代价就得上配置中心 + 动态刷新，本项目没有，也不该为了这个演练引入。
 
 ---

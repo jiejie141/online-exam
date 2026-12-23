@@ -5,6 +5,7 @@ import { listAvailableExams, startExam } from '@/api'
 import SkeletonBlock from '@/components/SkeletonBlock.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import { ElMessage } from '@/utils/feedback'
 
 const router = useRouter();
 const loading = ref(true);
@@ -43,7 +44,7 @@ async function onStart(exam) {
       router.push({ name: 'exam-result', params: { recordId: result.recordId } });
     }
   } catch (e) {
-    error.value = e.message;
+    ElMessage.error(e.message);
   } finally {
     startingId.value = null;
   }

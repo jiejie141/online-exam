@@ -17,6 +17,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -36,17 +37,20 @@ import java.util.List;
 @RequestMapping("/api/teacher")
 public class TeacherController {
 
-    public record CreateQuestionRequest(@NotBlank String subject, @NotBlank String type,
-                                        @NotBlank String stem, String options,
-                                        @NotBlank String answer, Integer score, Integer difficulty) {
+    public record CreateQuestionRequest(@NotBlank @Size(max = 64) String subject,
+                                        @NotBlank @Size(max = 16) String type,
+                                        @NotBlank @Size(max = 1000) String stem, String options,
+                                        @NotBlank @Size(max = 64) String answer,
+                                        Integer score, Integer difficulty) {
     }
 
-    public record CreateExamRequest(@NotBlank String title, @NotBlank String subject,
+    public record CreateExamRequest(@NotBlank @Size(max = 128) String title,
+                                    @NotBlank @Size(max = 64) String subject,
                                     @NotNull LocalDateTime startAt, @NotNull LocalDateTime endAt,
                                     Integer durationMinutes, Integer passScore) {
     }
 
-    public record AddQuestionsRequest(@NotEmpty List<Long> questionIds, Integer score) {
+    public record AddQuestionsRequest(@NotEmpty @Size(max = 500) List<Long> questionIds, Integer score) {
     }
 
     /**
@@ -57,11 +61,12 @@ public class TeacherController {
      * 如果这里用基本类型，不传就等于 false，一次手滑就把 5000 道题写进去了。
      */
     public record ImportQuestionsRequest(String jsonl, Boolean dryRun, Integer defaultScore,
-                                         String source, String license) {
+                                         @Size(max = 16) String source,
+                                         @Size(max = 64) String license) {
     }
 
     /** 自动组卷。subject 不传就用这场考试的科目 */
-    public record AutoComposeRequest(String subject, @NotEmpty List<AutoComposeService.Quota> quotas,
+    public record AutoComposeRequest(@Size(max = 64) String subject, @NotEmpty List<AutoComposeService.Quota> quotas,
                                      Integer score) {
     }
 
@@ -105,7 +110,7 @@ public class TeacherController {
      * 一旦写错，清理成本远高于少点一次按钮。批量操作的默认值应该是"什么都不做"。
      */
     @PostMapping("/questions/import")
-    public ApiResponse<ImportReport> importQuestions(@RequestBody ImportQuestionsRequest request,
+    public ApiResponse<ImportReport> importQuestions(@Valid @RequestBody ImportQuestionsRequest request,
                                                      @AuthenticationPrincipal Principal me) {
         boolean dryRun = request.dryRun() == null || request.dryRun();
         QuestionSource source;

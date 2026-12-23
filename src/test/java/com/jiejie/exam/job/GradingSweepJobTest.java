@@ -2,21 +2,21 @@ package com.jiejie.exam.job;
 
 import com.jiejie.exam.domain.mapper.ExamRecordMapper;
 import com.jiejie.exam.grading.GradingMetrics;
+import com.jiejie.exam.grading.GradingService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 扫描任务只干一件事：把"交过卷但没分"的数量做成指标。
- *
- * <p>它不重投、不重判 —— 职责边界本身也要被测到，
- * 否则以后有人顺手在这里加个"自动重判"，就悄悄变成了另一件事。
+ * 扫描任务做两件事：把"交过卷但没分"的数量做成指标，并对其中少量做有限重判。
  */
 @ExtendWith(MockitoExtension.class)
 class GradingSweepJobTest {
@@ -25,13 +25,15 @@ class GradingSweepJobTest {
     private ExamRecordMapper recordMapper;
     @Mock
     private GradingMetrics metrics;
+    @Mock
+    private GradingService gradingService;
 
     private GradingSweepJob job;
 
     @BeforeEach
     void setUp() {
         // 真的 JobLock + 假 Redis：mock 掉锁等于把"任务有没有套锁"这件事也一起 mock 了
-        job = new GradingSweepJob(recordMapper, metrics, JobLockTestSupport.lockThatAlwaysAcquires());
+        job = new GradingSweepJob(recordMapper, metrics, JobLockTestSupport.lockThatAlwaysAcquires(), gradingService);
     }
 
     @Test
@@ -62,5 +64,28 @@ class GradingSweepJobTest {
         when(recordMapper.countUnscored()).thenThrow(new RuntimeException("库连不上"));
 
         assertDoesNotThrow(() -> job.run());
+    }
+
+    @Test
+    void 有漏判时按批重判() {
+        when(recordMapper.countUnscored()).thenReturn(2L);
+        when(recordMapper.findUnscoredSubmittedIds(20)).thenReturn(List.of(101L, 102L));
+
+        job.run();
+
+        verify(gradingService).grade(101L);
+        verify(gradingService).grade(102L);
+    }
+
+    @Test
+    void 单条重判失败不影响下一份也不抛出() {
+        when(recordMapper.countUnscored()).thenReturn(2L);
+        when(recordMapper.findUnscoredSubmittedIds(20)).thenReturn(List.of(101L, 102L));
+        when(gradingService.grade(101L)).thenThrow(new RuntimeException("boom"));
+
+        assertDoesNotThrow(() -> job.run());
+
+        verify(metrics).gradingFailed();
+        verify(gradingService).grade(102L);
     }
 }

@@ -9,9 +9,12 @@ import com.jiejie.exam.domain.mapper.ExamAnswerMapper;
 import com.jiejie.exam.domain.mapper.ExamMapper;
 import com.jiejie.exam.domain.mapper.ExamQuestionMapper;
 import com.jiejie.exam.domain.mapper.ExamRecordMapper;
+import com.jiejie.exam.grading.AlreadyGradedException;
 import com.jiejie.exam.grading.GradingProducer;
 import com.jiejie.exam.grading.GradingService;
 import com.jiejie.exam.web.BusinessException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -39,6 +42,8 @@ import java.util.stream.Collectors;
 @Service
 public class ExamSessionService {
 
+    private static final Logger log = LoggerFactory.getLogger(ExamSessionService.class);
+
     /**
      * 进入考试的结果。serverTime 是给学生端对齐时钟用的。
      *
@@ -56,7 +61,10 @@ public class ExamSessionService {
      */
     public record StartResult(Long recordId, Long examId, String status, LocalDateTime deadlineAt,
                               LocalDateTime serverTime, List<PaperItem> paper,
-                              List<ExamAnswer> answers) {
+                              List<StudentAnswer> answers) {
+    }
+
+    public record StudentAnswer(Long questionId, String userAnswer) {
     }
 
     /** score 为 null 表示"已交卷，判分中" */
@@ -72,7 +80,7 @@ public class ExamSessionService {
      *
      * <p>{@code examId} 是给前端跳回考试用的，顺带省掉一次查询。
      */
-    public record ExamResultView(Long recordId, Long examId, Integer score, String status,
+    public record ExamResultView(Long recordId, Long examId, Integer score, Integer passScore, String status,
                                  List<PaperItem> paper, List<ExamAnswer> answers) {
     }
 
@@ -131,7 +139,7 @@ public class ExamSessionService {
         if (existing != null) {
             return new StartResult(existing.getId(), examId, existing.getStatus(),
                     existing.getDeadlineAt(), now, loadPaper(examId),
-                    answerMapper.listByRecord(existing.getId()));
+                    toStudentAnswers(answerMapper.listByRecord(existing.getId())));
         }
 
         LocalDateTime deadline = computeDeadline(now, exam.getDurationMinutes(), exam.getEndAt());
@@ -152,7 +160,7 @@ public class ExamSessionService {
             }
             return new StartResult(again.getId(), examId, again.getStatus(),
                     again.getDeadlineAt(), now, loadPaper(examId),
-                    answerMapper.listByRecord(again.getId()));
+                    toStudentAnswers(answerMapper.listByRecord(again.getId())));
         }
         // 刚插进去的答卷必然没有作答，不必再查一次库
         return new StartResult(record.getId(), examId, RecordStatus.ONGOING.code(),
@@ -290,9 +298,19 @@ public class ExamSessionService {
         if (asyncGrading && gradingProducer.trySend(recordId)) {
             return new SubmitResult(recordId, RecordStatus.SUBMITTED.code(), null);
         }
-        // 没配 MQ、或 Broker 不可用：降级成同步判分，慢但结果一致
-        int score = gradingService.grade(recordId);
-        return new SubmitResult(recordId, RecordStatus.GRADED.code(), score);
+        // 没配 MQ、或 Broker 不可用：降级成同步判分，慢但结果一致。
+        // 判分抛异常不能把交卷变成 500：markSubmitted 已经提交（本方法没有事务），
+        // 答卷就是 submitted，GradingSweepJob 的扫漏会把它捞出来重判。
+        try {
+            int score = gradingService.grade(recordId);
+            return new SubmitResult(recordId, RecordStatus.GRADED.code(), score);
+        } catch (AlreadyGradedException e) {
+            ExamRecord again = recordMapper.selectById(recordId);
+            return new SubmitResult(recordId, again.getStatus(), again.getScore());
+        } catch (Exception e) {
+            log.error("sync grading failed after submit, recordId={}", recordId, e);
+            return new SubmitResult(recordId, RecordStatus.SUBMITTED.code(), null);
+        }
     }
 
     // ---------------- 查成绩 ----------------
@@ -302,11 +320,19 @@ public class ExamSessionService {
         if (!RecordStatus.GRADED.code().equals(record.getStatus())) {
             throw new BusinessException("还没判完，请稍后再看");
         }
-        return new ExamResultView(recordId, record.getExamId(), record.getScore(), record.getStatus(),
-                loadPaper(record.getExamId()), answerMapper.listByRecord(recordId));
+        Exam exam = examMapper.selectById(record.getExamId());
+        Integer passScore = exam == null ? null : exam.getPassScore();
+        return new ExamResultView(recordId, record.getExamId(), record.getScore(), passScore,
+                record.getStatus(), loadPaper(record.getExamId()), answerMapper.listByRecord(recordId));
     }
 
     // ---------------- 内部 ----------------
+
+    private static List<StudentAnswer> toStudentAnswers(List<ExamAnswer> answers) {
+        return answers.stream()
+                .map(a -> new StudentAnswer(a.getQuestionId(), a.getUserAnswer()))
+                .toList();
+    }
 
     private ExamRecord requireOwnRecord(Long recordId, Long userId) {
         ExamRecord record = recordMapper.selectById(recordId);

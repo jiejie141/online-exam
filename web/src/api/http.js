@@ -46,8 +46,10 @@ http.interceptors.response.use(
       const current = router.currentRoute.value;
       if (current.name !== 'login') {
         router.push({ name: 'login', query: { redirect: current.fullPath } });
+        return Promise.reject(new Error('登录已失效，请重新登录'));
       }
-      return Promise.reject(new Error('登录已失效，请重新登录'));
+      const loginMessage = error.response.data && error.response.data.message;
+      return Promise.reject(new Error(loginMessage || '用户名或密码错误'));
     }
     // 后端的错误信息在 response.data.message 里；网络错误没有 response。
     const msg =

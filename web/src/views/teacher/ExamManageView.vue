@@ -446,7 +446,7 @@ onMounted(load);
       </template>
     </el-dialog>
 
-    <el-dialog v-model="composeVisible" title="组卷" width="720px">
+    <el-dialog v-model="composeVisible" title="组卷" width="720px" destroy-on-close>
       <p class="dialog-tip">
         给「{{ composeExam && composeExam.title }}」选题。分值在这里指定，
         同一道题在不同考试里可以给不同权重。

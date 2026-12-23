@@ -166,8 +166,15 @@ class ExamSessionServiceTest {
         ExamSessionService.StartResult result = service.start(1L, 7L);
 
         assertEquals(1, result.answers().size());
-        assertEquals(11L, result.answers().get(0).getQuestionId());
-        assertEquals("A", result.answers().get(0).getUserAnswer());
+        assertEquals(11L, result.answers().get(0).questionId());
+        assertEquals("A", result.answers().get(0).userAnswer());
+    }
+
+    @Test
+    void 重新进场带回的作答只有题号和答案不含判分结果() {
+        assertEquals(java.util.List.of("questionId", "userAnswer"),
+                java.util.Arrays.stream(ExamSessionService.StudentAnswer.class.getRecordComponents())
+                        .map(java.lang.reflect.RecordComponent::getName).toList());
     }
 
     @Test
@@ -534,5 +541,27 @@ class ExamSessionServiceTest {
         when(recordMapper.selectById(500L)).thenReturn(record);
 
         assertThrows(BusinessException.class, () -> service.result(500L, 7L));
+    }
+
+    @Test
+    void 成绩单要带考试自己的及格线供前端判定() {
+        ExamRecord record = new ExamRecord();
+        record.setId(500L);
+        record.setUserId(7L);
+        record.setExamId(1L);
+        record.setStatus(RecordStatus.GRADED.code());
+        record.setScore(70);
+        when(recordMapper.selectById(500L)).thenReturn(record);
+        Exam exam = new Exam();
+        exam.setId(1L);
+        exam.setPassScore(75);
+        when(examMapper.selectById(1L)).thenReturn(exam);
+        when(paperCache.get(1L)).thenReturn(List.of());
+        when(answerMapper.listByRecord(500L)).thenReturn(List.of());
+
+        ExamSessionService.ExamResultView view = service.result(500L, 7L);
+
+        assertEquals(75, view.passScore());
+        assertEquals(70, view.score());
     }
 }

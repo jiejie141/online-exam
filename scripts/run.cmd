@@ -26,7 +26,7 @@ if errorlevel 1 goto :fail
 
 echo [2/4] waiting for MySQL
 for /l %%i in (1,1,40) do (
-  docker exec exam-mysql mysqladmin ping -uroot -proot --silent >nul 2>&1 && goto :mysql_ok
+  docker exec exam-mysql mysqladmin ping -h 127.0.0.1 -uroot -proot --silent >nul 2>&1 && goto :mysql_ok
   timeout /t 2 /nobreak >nul
 )
 echo [fail] MySQL did not become ready.

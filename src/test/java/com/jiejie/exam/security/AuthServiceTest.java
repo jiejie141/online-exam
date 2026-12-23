@@ -14,6 +14,10 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -29,6 +33,8 @@ class AuthServiceTest {
     private PasswordEncoder passwordEncoder;
     @Mock
     private JwtUtil jwtUtil;
+    @Mock
+    private LoginAttemptGuard loginAttemptGuard;
 
     @InjectMocks
     private AuthService authService;
@@ -62,6 +68,27 @@ class AuthServiceTest {
 
         // 和"用户不存在"完全同一句，从响应上分不出来
         assertEquals("用户名或密码错误", e.getMessage());
+    }
+
+    @Test
+    void 登录失败次数过多时直接返回429() {
+        when(loginAttemptGuard.isBlocked("s001")).thenReturn(true);
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> authService.login("s001", "whatever"));
+
+        assertEquals(429, e.code());
+        assertEquals("登录失败次数过多，请 15 分钟后再试", e.getMessage());
+        verify(userMapper, never()).findActiveByUsername("s001");
+    }
+
+    @Test
+    void 用户名不存在时也做一次哈希比较以防时序泄露() {
+        when(userMapper.findActiveByUsername("nobody")).thenReturn(null);
+
+        assertThrows(BusinessException.class, () -> authService.login("nobody", "whatever"));
+
+        verify(passwordEncoder).matches(eq("whatever"), anyString());
     }
 
     // ---------------- 建账号 ----------------

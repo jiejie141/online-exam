@@ -47,6 +47,7 @@ public class SecurityConfig {
                         // 前端静态资源。写成具体路径而不是 "/**"：
                         // "/**" 会把 /api/** 一起放行，等于关掉整个鉴权。
                         .requestMatchers("/", "/index.html", "/favicon.ico", "/assets/**").permitAll()
+                        .requestMatchers("/actuator/metrics", "/actuator/metrics/**", "/actuator/prometheus").hasRole("teacher")
                         .requestMatchers("/api/teacher/**").hasRole("teacher")
                         .anyRequest().authenticated())
                 // 不配 exceptionHandling 时，Spring Security 对未认证请求用的是

@@ -3,9 +3,11 @@ package com.jiejie.exam.exam;
 import com.jiejie.exam.cache.PaperCache;
 import com.jiejie.exam.domain.entity.Exam;
 import com.jiejie.exam.domain.entity.ExamQuestion;
+import com.jiejie.exam.domain.entity.ExamRecord;
 import com.jiejie.exam.domain.entity.Question;
 import com.jiejie.exam.domain.mapper.ExamMapper;
 import com.jiejie.exam.domain.mapper.ExamQuestionMapper;
+import com.jiejie.exam.domain.mapper.ExamRecordMapper;
 import com.jiejie.exam.domain.mapper.QuestionMapper;
 import com.jiejie.exam.web.BusinessException;
 import org.junit.jupiter.api.BeforeEach;
@@ -15,7 +17,9 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -47,13 +51,19 @@ class ExamServiceTest {
     private QuestionMapper questionMapper;
     @Mock
     private PaperCache paperCache;
+    @Mock
+    private ExamRecordMapper examRecordMapper;
+
+    private static final Clock CLOCK = Clock.fixed(
+            LocalDateTime.of(2026, 10, 12, 10, 0).atZone(ZoneId.of("Asia/Shanghai")).toInstant(),
+            ZoneId.of("Asia/Shanghai"));
 
     private ExamService examService;
 
     @BeforeEach
     void setUp() {
         examService = new ExamService(examMapper, examQuestionMapper, questionMapper, paperCache,
-                new ExamAccess(examMapper));
+                examRecordMapper, CLOCK, new ExamAccess(examMapper));
     }
 
     private Exam examOwnedBy(Long createdBy, ExamStatus status) {
@@ -75,7 +85,7 @@ class ExamServiceTest {
 
     @Test
     void 别人不能往他人卷子里加题() {
-        when(examMapper.selectById(EXAM_ID)).thenReturn(examOwnedBy(OTHER_TEACHER, ExamStatus.DRAFT));
+        when(examMapper.selectByIdForUpdate(EXAM_ID)).thenReturn(examOwnedBy(OTHER_TEACHER, ExamStatus.DRAFT));
 
         BusinessException e = assertThrows(BusinessException.class,
                 () -> examService.addQuestions(EXAM_ID, List.of(1L), 10, TEACHER));
@@ -87,7 +97,7 @@ class ExamServiceTest {
 
     @Test
     void 别人不能发布他人的考试() {
-        when(examMapper.selectById(EXAM_ID)).thenReturn(examOwnedBy(OTHER_TEACHER, ExamStatus.DRAFT));
+        when(examMapper.selectByIdForUpdate(EXAM_ID)).thenReturn(examOwnedBy(OTHER_TEACHER, ExamStatus.DRAFT));
 
         BusinessException e = assertThrows(BusinessException.class,
                 () -> examService.publish(EXAM_ID, TEACHER));
@@ -99,7 +109,7 @@ class ExamServiceTest {
 
     @Test
     void 别人不能结束他人的考试() {
-        when(examMapper.selectById(EXAM_ID)).thenReturn(examOwnedBy(OTHER_TEACHER, ExamStatus.PUBLISHED));
+        when(examMapper.selectByIdForUpdate(EXAM_ID)).thenReturn(examOwnedBy(OTHER_TEACHER, ExamStatus.PUBLISHED));
 
         BusinessException e = assertThrows(BusinessException.class,
                 () -> examService.close(EXAM_ID, TEACHER));
@@ -109,8 +119,47 @@ class ExamServiceTest {
     }
 
     @Test
+    void 手动结束考试会把进行中的答卷按截止线收卷() {
+        when(examMapper.selectByIdForUpdate(EXAM_ID)).thenReturn(examOwnedBy(TEACHER, ExamStatus.PUBLISHED));
+        ExamRecord record = new ExamRecord();
+        record.setId(7L);
+        record.setStartedAt(LocalDateTime.of(2026, 10, 12, 9, 30));
+        record.setDeadlineAt(LocalDateTime.of(2026, 10, 12, 10, 30));
+        when(examRecordMapper.findOngoingByExamId(EXAM_ID)).thenReturn(List.of(record));
+
+        examService.close(EXAM_ID, TEACHER);
+
+        verify(examMapper).updateById(any(Exam.class));
+        verify(examRecordMapper).markSubmitted(7L, LocalDateTime.of(2026, 10, 12, 10, 0), 1800);
+    }
+
+    @Test
+    void 自己建的考试超过列宽时拒绝() {
+        LocalDateTime start = LocalDateTime.of(2026, 11, 1, 9, 0);
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> examService.createExam("长".repeat(129), "Java", start, start.plusHours(2), 90, 60, TEACHER));
+
+        assertEquals(400, e.code());
+        assertEquals("考试标题超过 128 字", e.getMessage());
+        verify(examMapper, never()).insert(any(Exam.class));
+    }
+
+    @Test
+    void 题干超过1000字时拒绝() {
+        Question q = questionOf("single", 10, 1);
+        q.setStem("长".repeat(1001));
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> examService.createQuestion(q));
+
+        assertEquals(400, e.code());
+        assertEquals("题干超过 1000 字", e.getMessage());
+        verify(questionMapper, never()).insert(any(Question.class));
+    }
+
+    @Test
     void 自己的考试可以发布且总分按卷面累加() {
-        when(examMapper.selectById(EXAM_ID)).thenReturn(examOwnedBy(TEACHER, ExamStatus.DRAFT));
+        when(examMapper.selectByIdForUpdate(EXAM_ID)).thenReturn(examOwnedBy(TEACHER, ExamStatus.DRAFT));
         when(examQuestionMapper.selectList(any())).thenReturn(List.of(item(50), item(50)));
 
         examService.publish(EXAM_ID, TEACHER);
@@ -129,7 +178,7 @@ class ExamServiceTest {
     void 及格线高于卷面总分时拒绝发布() {
         Exam exam = examOwnedBy(TEACHER, ExamStatus.DRAFT);
         exam.setPassScore(150);
-        when(examMapper.selectById(EXAM_ID)).thenReturn(exam);
+        when(examMapper.selectByIdForUpdate(EXAM_ID)).thenReturn(exam);
         when(examQuestionMapper.selectList(any())).thenReturn(List.of(item(50), item(50)));
 
         BusinessException e = assertThrows(BusinessException.class,
@@ -142,7 +191,7 @@ class ExamServiceTest {
 
     @Test
     void 卷子没有题目时拒绝发布() {
-        when(examMapper.selectById(EXAM_ID)).thenReturn(examOwnedBy(TEACHER, ExamStatus.DRAFT));
+        when(examMapper.selectByIdForUpdate(EXAM_ID)).thenReturn(examOwnedBy(TEACHER, ExamStatus.DRAFT));
         when(examQuestionMapper.selectList(any())).thenReturn(List.of());
 
         BusinessException e = assertThrows(BusinessException.class,
@@ -173,7 +222,7 @@ class ExamServiceTest {
 
     @Test
     void 不能把别人的题目加进自己的卷子() {
-        when(examMapper.selectById(EXAM_ID)).thenReturn(examOwnedBy(TEACHER, ExamStatus.DRAFT));
+        when(examMapper.selectByIdForUpdate(EXAM_ID)).thenReturn(examOwnedBy(TEACHER, ExamStatus.DRAFT));
         when(questionMapper.selectById(9L)).thenReturn(questionOwnedBy(OTHER_TEACHER, 9L));
 
         BusinessException e = assertThrows(BusinessException.class,
@@ -186,7 +235,7 @@ class ExamServiceTest {
 
     @Test
     void 列表里夹着别人的题目就一道都不写() {
-        when(examMapper.selectById(EXAM_ID)).thenReturn(examOwnedBy(TEACHER, ExamStatus.DRAFT));
+        when(examMapper.selectByIdForUpdate(EXAM_ID)).thenReturn(examOwnedBy(TEACHER, ExamStatus.DRAFT));
         when(questionMapper.selectById(1L)).thenReturn(questionOwnedBy(TEACHER, 1L));
         when(questionMapper.selectById(9L)).thenReturn(questionOwnedBy(OTHER_TEACHER, 9L));
 
@@ -200,7 +249,7 @@ class ExamServiceTest {
 
     @Test
     void 自己的题目正常加进卷子() {
-        when(examMapper.selectById(EXAM_ID)).thenReturn(examOwnedBy(TEACHER, ExamStatus.DRAFT));
+        when(examMapper.selectByIdForUpdate(EXAM_ID)).thenReturn(examOwnedBy(TEACHER, ExamStatus.DRAFT));
         when(questionMapper.selectById(1L)).thenReturn(questionOwnedBy(TEACHER, 1L));
         when(examQuestionMapper.insert(any(ExamQuestion.class))).thenReturn(1);
 
@@ -337,7 +386,7 @@ class ExamServiceTest {
 
     @Test
     void 组卷时把分值覆盖成负数也要拒绝() {
-        when(examMapper.selectById(EXAM_ID)).thenReturn(examOwnedBy(TEACHER, ExamStatus.DRAFT));
+        when(examMapper.selectByIdForUpdate(EXAM_ID)).thenReturn(examOwnedBy(TEACHER, ExamStatus.DRAFT));
 
         BusinessException e = assertThrows(BusinessException.class,
                 () -> examService.addQuestions(EXAM_ID, List.of(1L), -7, TEACHER));
@@ -354,7 +403,7 @@ class ExamServiceTest {
         // 而题库里可能已经有 score=-10 的题（修复之前建出来的）。
         Question dirty = questionOwnedBy(TEACHER, 5L);
         dirty.setScore(-10);
-        when(examMapper.selectById(EXAM_ID)).thenReturn(examOwnedBy(TEACHER, ExamStatus.DRAFT));
+        when(examMapper.selectByIdForUpdate(EXAM_ID)).thenReturn(examOwnedBy(TEACHER, ExamStatus.DRAFT));
         when(questionMapper.selectById(5L)).thenReturn(dirty);
 
         BusinessException e = assertThrows(BusinessException.class,

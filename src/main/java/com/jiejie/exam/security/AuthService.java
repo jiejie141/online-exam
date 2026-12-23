@@ -10,14 +10,20 @@ import org.springframework.stereotype.Service;
 @Service
 public class AuthService {
 
+    private static final String DUMMY_PASSWORD_HASH =
+            "$2a$10$3ivThx2CdgB4bsUBC/sds.hDffDmF4SK6wkqla9JMYkh7HrSlAUyG";
+
     private final ExamUserMapper userMapper;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
+    private final LoginAttemptGuard loginAttemptGuard;
 
-    public AuthService(ExamUserMapper userMapper, PasswordEncoder passwordEncoder, JwtUtil jwtUtil) {
+    public AuthService(ExamUserMapper userMapper, PasswordEncoder passwordEncoder, JwtUtil jwtUtil,
+                       LoginAttemptGuard loginAttemptGuard) {
         this.userMapper = userMapper;
         this.passwordEncoder = passwordEncoder;
         this.jwtUtil = jwtUtil;
+        this.loginAttemptGuard = loginAttemptGuard;
     }
 
     /** 登录结果。把身份一起返回，免得调用方再解一遍令牌 */
@@ -29,10 +35,17 @@ public class AuthService {
      * 分开提示等于免费告诉攻击者哪些用户名是存在的。
      */
     public LoginResult login(String username, String password) {
+        if (loginAttemptGuard.isBlocked(username)) {
+            throw new BusinessException(429, "登录失败次数过多，请 15 分钟后再试");
+        }
         ExamUser user = userMapper.findActiveByUsername(username);
-        if (user == null || !passwordEncoder.matches(password, user.getPasswordHash())) {
+        String hash = user == null ? DUMMY_PASSWORD_HASH : user.getPasswordHash();
+        boolean matched = passwordEncoder.matches(password, hash);
+        if (user == null || !matched) {
+            loginAttemptGuard.recordFailure(username);
             throw new BusinessException(401, "用户名或密码错误");
         }
+        loginAttemptGuard.reset(username);
         Principal principal = new Principal(user.getId(), user.getUsername(), user.getRole(), user.getRealName());
         return new LoginResult(jwtUtil.create(principal), principal);
     }

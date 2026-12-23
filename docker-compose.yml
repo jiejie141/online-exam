@@ -33,7 +33,7 @@ services:
     # 没有健康检查的话 compose 只能等容器「启动了」，而 MySQL 启动后
     # 还要若干秒才接受连接，应用会在那几秒里连接失败并退出。
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-uroot", "-proot", "--silent"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-proot", "--silent"]
       interval: 5s
       timeout: 5s
       retries: 20

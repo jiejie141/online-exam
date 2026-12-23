@@ -72,6 +72,11 @@ public interface ExamRecordMapper extends BaseMapper<ExamRecord> {
             "ORDER BY deadline_at LIMIT #{limit}")
     List<ExamRecord> findExpiredOngoing(@Param("now") LocalDateTime now, @Param("limit") int limit);
 
+    /** 老师手动结束考试时，这场考试里还在答题的记录要一并收卷。走 idx_record_exam_status(exam_id, status) */
+    @Select("SELECT id, exam_id, user_id, status, score, started_at, deadline_at, submitted_at, duration_seconds " +
+            "FROM exam_record WHERE exam_id = #{examId} AND status = 'ongoing' ORDER BY id")
+    List<ExamRecord> findOngoingByExamId(@Param("examId") Long examId);
+
     /**
      * 收卷：状态改成 submitted。
      *
@@ -109,6 +114,11 @@ public interface ExamRecordMapper extends BaseMapper<ExamRecord> {
      * <p>走 idx_record_deadline(status, deadline_at) 的前缀 status ——
      * 这一点在 V2 的注释里用真 MySQL EXPLAIN 验过，不是照索引名猜的。
      */
-    @Select("SELECT COUNT(*) FROM exam_record WHERE status = 'submitted' AND score IS NULL")
+    @Select("SELECT COUNT(*) FROM exam_record WHERE status IN ('submitted', 'graded') AND score IS NULL")
     long countUnscored();
+
+    /** 漏判里还可重判的：只有 submitted 能进 GradingService.grade；按小批取，避免一轮占用太久。 */
+    @Select("SELECT id FROM exam_record WHERE status = 'submitted' AND score IS NULL " +
+            "ORDER BY submitted_at, id LIMIT #{limit}")
+    List<Long> findUnscoredSubmittedIds(@Param("limit") int limit);
 }

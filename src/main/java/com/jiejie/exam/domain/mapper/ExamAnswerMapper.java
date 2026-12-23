@@ -62,7 +62,8 @@ public interface ExamAnswerMapper extends BaseMapper<ExamAnswer> {
             "FROM exam_answer a " +
             "JOIN question q ON q.id = a.question_id " +
             "JOIN exam_record r ON r.id = a.record_id " +
-            "WHERE r.exam_id = #{examId} AND r.score IS NOT NULL " +
+            "JOIN exam_question eq ON eq.exam_id = r.exam_id AND eq.question_id = a.question_id " +
+            "WHERE r.exam_id = #{examId} AND r.score IS NOT NULL AND a.user_answer IS NOT NULL " +
             "GROUP BY q.id, q.stem " +
             "ORDER BY COALESCE(SUM(CASE WHEN a.correct = 1 THEN 1 ELSE 0 END), 0) * 1.0 / COUNT(*) ASC, " +
             "         attempt DESC")
