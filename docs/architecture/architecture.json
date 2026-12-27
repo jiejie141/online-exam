@@ -1,0 +1,388 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "在线考试与自动判分系统 · 运行时架构",
+    "output": ".archify/architecture-online-exam-20261227-1824/online-exam-architecture.html",
+    "locale": "zh-CN",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/jiejie141/online-exam.git",
+      "provider": "github",
+      "link_mode": "web",
+      "revision": "e3c47e2d66b722c9a4447e2c437cb9693ed1f851"
+    }
+  },
+  "components": [
+    {
+      "id": "client",
+      "type": "frontend",
+      "label": "Vue 3 考试前端",
+      "sublabel": "Element Plus 深路径按需 · 46 条单测",
+      "pos": [
+        40,
+        300
+      ],
+      "size": [
+        158,
+        66
+      ],
+      "sources": [
+        {
+          "path": "web/src/main.js",
+          "line": 1,
+          "end_line": 12
+        }
+      ]
+    },
+    {
+      "id": "ws",
+      "type": "backend",
+      "label": "WebSocket 倒计时推送",
+      "sublabel": "按服务端 deadline_at 计时，改本地时间无效",
+      "pos": [
+        40,
+        110
+      ],
+      "size": [
+        158,
+        62
+      ],
+      "sources": [
+        {
+          "path": "src/main/java/com/jiejie/exam/ws/CountdownHandler.java",
+          "line": 50,
+          "end_line": 75
+        }
+      ]
+    },
+    {
+      "id": "jwt",
+      "type": "security",
+      "label": "JWT 鉴权过滤器",
+      "sublabel": "Spring Security · 回查 token_version",
+      "pos": [
+        236,
+        300
+      ],
+      "size": [
+        166,
+        66
+      ],
+      "sources": [
+        {
+          "path": "src/main/java/com/jiejie/exam/security/JwtAuthenticationFilter.java",
+          "line": 45,
+          "end_line": 66
+        }
+      ]
+    },
+    {
+      "id": "session",
+      "type": "backend",
+      "label": "考试会话与交卷",
+      "sublabel": "FOR UPDATE 存答 · 状态条件更新交卷",
+      "pos": [
+        468,
+        300
+      ],
+      "size": [
+        180,
+        70
+      ],
+      "sources": [
+        {
+          "path": "src/main/java/com/jiejie/exam/exam/ExamSessionService.java",
+          "line": 247,
+          "end_line": 270
+        },
+        {
+          "path": "src/main/java/com/jiejie/exam/exam/ExamSessionService.java",
+          "line": 293,
+          "end_line": 325
+        }
+      ]
+    },
+    {
+      "id": "mq",
+      "type": "messagebus",
+      "label": "RabbitMQ",
+      "sublabel": "持久化判分队列 + 死信队列（DLX）",
+      "pos": [
+        716,
+        300
+      ],
+      "size": [
+        156,
+        70
+      ],
+      "sources": [
+        {
+          "path": "src/main/java/com/jiejie/exam/grading/GradingMq.java",
+          "line": 38,
+          "end_line": 43
+        },
+        {
+          "path": "src/main/java/com/jiejie/exam/grading/GradingMq.java",
+          "line": 51,
+          "end_line": 60
+        }
+      ]
+    },
+    {
+      "id": "grading",
+      "type": "backend",
+      "label": "异步判分与落库",
+      "sublabel": "区分重复判分与真异常进死信",
+      "pos": [
+        936,
+        300
+      ],
+      "size": [
+        196,
+        70
+      ],
+      "sources": [
+        {
+          "path": "src/main/java/com/jiejie/exam/grading/GradingConsumer.java",
+          "line": 49,
+          "end_line": 65
+        },
+        {
+          "path": "src/main/java/com/jiejie/exam/grading/GradingService.java",
+          "line": 58,
+          "end_line": 99
+        }
+      ]
+    },
+    {
+      "id": "paperCache",
+      "type": "backend",
+      "label": "PaperCache 卷面缓存",
+      "sublabel": "空值哨兵 __NULL__ · Lua 锁防击穿",
+      "pos": [
+        468,
+        105
+      ],
+      "size": [
+        180,
+        68
+      ],
+      "sources": [
+        {
+          "path": "src/main/java/com/jiejie/exam/cache/PaperCache.java",
+          "line": 50,
+          "end_line": 55
+        },
+        {
+          "path": "src/main/java/com/jiejie/exam/cache/PaperCache.java",
+          "line": 151,
+          "end_line": 173
+        }
+      ]
+    },
+    {
+      "id": "redis",
+      "type": "database",
+      "label": "Redis 7",
+      "sublabel": "L2 缓存 · setIfAbsent 分布式锁",
+      "pos": [
+        716,
+        105
+      ],
+      "size": [
+        156,
+        68
+      ],
+      "sources": [
+        {
+          "path": "src/main/java/com/jiejie/exam/cache/PaperCache.java",
+          "line": 165,
+          "end_line": 178
+        }
+      ]
+    },
+    {
+      "id": "statsCache",
+      "type": "backend",
+      "label": "StatsCache 统计缓存",
+      "sublabel": "判分 afterCommit 失效 · L1 10s 窗口",
+      "pos": [
+        944,
+        105
+      ],
+      "size": [
+        180,
+        68
+      ],
+      "sources": [
+        {
+          "path": "src/main/java/com/jiejie/exam/cache/StatsCache.java",
+          "line": 31,
+          "end_line": 52
+        },
+        {
+          "path": "src/main/java/com/jiejie/exam/stats/StatsService.java",
+          "line": 41,
+          "end_line": 55
+        }
+      ]
+    },
+    {
+      "id": "mysql",
+      "type": "database",
+      "label": "MySQL 8 数据库",
+      "sublabel": "uk_record_exam_user 防一人多卷 · Flyway V1–V5",
+      "pos": [
+        716,
+        485
+      ],
+      "size": [
+        200,
+        70
+      ],
+      "sources": [
+        {
+          "path": "src/main/java/com/jiejie/exam/domain/mapper/ExamRecordMapper.java",
+          "line": 20,
+          "end_line": 32
+        },
+        {
+          "path": "src/main/resources/db/schema.sql",
+          "line": 19,
+          "end_line": 30
+        }
+      ]
+    },
+    {
+      "id": "sweep",
+      "type": "backend",
+      "label": "定时兜底任务",
+      "sublabel": "GradingSweepJob 扫漏重判 · 超时自动交卷",
+      "pos": [
+        404,
+        485
+      ],
+      "size": [
+        220,
+        70
+      ],
+      "sources": [
+        {
+          "path": "src/main/java/com/jiejie/exam/job/GradingSweepJob.java",
+          "line": 43,
+          "end_line": 54
+        },
+        {
+          "path": "src/main/java/com/jiejie/exam/job/AutoSubmitJob.java",
+          "line": 60,
+          "end_line": 80
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "c-jwt",
+      "from": "client",
+      "to": "jwt"
+    },
+    {
+      "id": "c-session",
+      "from": "jwt",
+      "to": "session"
+    },
+    {
+      "id": "c-submit-mq",
+      "from": "session",
+      "to": "mq",
+      "label": "AMQP",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c-mq-grading",
+      "from": "mq",
+      "to": "grading",
+      "label": "消费",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c-ws",
+      "from": "ws",
+      "to": "client",
+      "label": "倒计时推送"
+    },
+    {
+      "id": "c-paper",
+      "from": "session",
+      "to": "paperCache",
+      "label": "读卷"
+    },
+    {
+      "id": "c-paper-redis",
+      "from": "paperCache",
+      "to": "redis"
+    },
+    {
+      "id": "c-grading-stats",
+      "from": "grading",
+      "to": "statsCache",
+      "label": "判分失效"
+    },
+    {
+      "id": "c-stats-redis",
+      "from": "statsCache",
+      "to": "redis"
+    },
+    {
+      "id": "c-fallback",
+      "from": "session",
+      "to": "grading",
+      "label": "降级同步",
+      "variant": "dashed"
+    },
+    {
+      "id": "c-session-db",
+      "from": "session",
+      "to": "mysql"
+    },
+    {
+      "id": "c-grading-db",
+      "from": "grading",
+      "to": "mysql",
+      "label": "落分"
+    },
+    {
+      "id": "c-sweep-db",
+      "from": "sweep",
+      "to": "mysql",
+      "label": "扫漏"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "压测与实测（README §六）",
+      "items": [
+        "100 并发 A/B 取卷：QPS ~724 → ~4,700（约 6.5 倍），p99 270ms → 55ms",
+        "MQ 异步判分出分 p99 48ms；投递失败自动降级同步判分"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "安全与数据一致性",
+      "items": [
+        "JWT token_version 世代号吊销；老师归属权校验与未进场取卷 403",
+        "题库批量导入内容指纹去重、已发布冻结与配额自动组卷"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "工程质量门禁",
+      "items": [
+        "324 条后端单测 + 46 条前端单测（含 SQL 别名反射与告警规则测试）",
+        "6 Job CI：双 JDK、Flyway V1–V5 结构比对、真中间件 e2e、镜像与 promtool"
+      ]
+    }
+  ]
+}

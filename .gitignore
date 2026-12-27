@@ -48,3 +48,6 @@ web/dist/
 # 也不会被 `git add -A` 顺手带走。
 # （docs/question-bank/sample*.jsonl 是自建的示例，没有这个约束，可以入库。）
 *.import.jsonl
+
+### 本地 archify 绘图草稿（定稿图放 docs/architecture/） ###
+/.archify/

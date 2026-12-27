@@ -14,6 +14,16 @@ docker job 真的构建镜像，验证「缺密钥就拒绝启动」，并且把
 这一环断了的话镜像照样构建成功、健康检查照样绿，只是打开是 404），
 alerts job 用官方 `prom/prometheus` 的 `promtool check rules` 校验 `deploy/prometheus-alerts.yml`。
 
+## 架构总览
+
+![在线考试系统架构图（archify 按源码证据生成）](docs/architecture/architecture.png)
+
+> 交互版：[`docs/architecture/architecture.html`](docs/architecture/architecture.html)（下载后用浏览器打开，支持缩放、暗色模式与链路高亮；**每个节点与底部节点索引都能点击跳转到对应 commit 的精确源码行**）。
+
+- **同步主链路**：Vue 3 → JWT 鉴权（回查 `token_version` 即时吊销）→ 考试会话（`FOR UPDATE` 存答、状态条件更新交卷）→ MySQL 8。
+- **异步判分链路与降级**：交卷事务提交后投递 RabbitMQ（`AMQP`），消费端区分「正常重复」与真异常（进死信队列 DLX），判分落库走条件更新防重；投递失败走紫色虚线**自动降级同步判分**，另有 `GradingSweepJob` 定时扫漏重判兜底。
+- **两套策略相反的缓存**：`PaperCache`（空值哨兵防穿透 + `setIfAbsent`/Lua 锁防击穿 + TTL 抖动防雪崩）与 `StatsCache`（判分 `afterCommit` 主动失效 + 10s L1 短窗口兜多实例一致）。
+
 ---
 
 ## 一、它解决什么
@@ -623,7 +633,7 @@ cd web && npm test      # vitest run，46 条
     倒计时用字段构造而不是 `new Date(s)`（差 8 小时那个坑）、多选答案先排序再拼
     （`DAC` 与 `ACD` 必须是同一个答案）、401 之后清 store 并带 `redirect` 回跳、
     答题卡 / 交卷弹窗 / 加载失败三态。**没有 Playwright**，所以「后端改坏了但
-    前端单测仍然绿」这种情况抓不到 —— 接口契约靠后端 317 条单测与 e2e 脚本兜。
+    前端单测仍然绿」这种情况抓不到 —— 接口契约靠后端 324 条单测与 e2e 脚本兜。
 11. **Element Plus 是深路径按需引入，不是官方 resolver。** 一开始按文档配
     `unplugin-vue-components` 的 `ElementPlusResolver`，产物一点没瘦：它在
     element-plus 2.x 上解析到的是 `element-plus/es` 这个 barrel，而 barrel 里的
@@ -682,12 +692,13 @@ src/main/resources/
 └── db/
     ├── schema.sql                     建表（每个索引都注明服务哪条查询）
     ├── seed.sql                       演示数据（重复执行会先清空业务表，保证结果一致）
-    └── migration/                     Flyway V1 基线 / V2 补列 / V3 老师端列表索引 / V4 题目来源与去重
+    └── migration/                     Flyway V1 基线 / V2 补列 / V3 老师端索引 / V4 题目来源去重 / V5 token_version
 
 deploy/
 └── prometheus-alerts.yml              判分链路三条告警规则（**没在真 Prometheus 上加载过**，见文档头部）
 
 docs/
+├── architecture/                  运行时架构图（PNG + 可点击跳源码的 archify 交互 HTML + 生成规格 JSON）
 ├── ALERT-DRILL.md                     「判分链路卡住」的故障演练：指标 → 告警 → 定位 → 止损，逐节标注证据强度
 ├── JAVA-INTERVIEW-HIGH-FREQUENCY.md   Java 面试高频 60 题：题目 → 答题要点 → 追问
 ├── AI-INTERVIEW-QUESTIONS.md          AI / Agent / RAG 面试 50 题
@@ -701,9 +712,10 @@ docs/
 scripts/
 ├── e2e.sh                             一条命令跑完端到端
 ├── e2e_check.py                       接口校验 + 判分延迟实测
-├── flyway_check.sh                    空库跑 Flyway V1–V4，并与 schema.sql 比对最终结构
+├── flyway_check.sh                    空库跑 Flyway V1–V5，并与 schema.sql 比对最终结构
 ├── bench.sh                           取卷吞吐 A/B（Redis 开 / 停）
-└── bench_paper.py                     压测客户端（每线程长连接）
+├── bench_paper.py                     压测客户端（每线程长连接）
+└── bench_submit.py                    交卷写链路并发压测脚本
 
 web/                                   前端源码（Vue 3 + Vite，22 个源文件 + 3 个测试文件 + 1 个测试 setup，共 26 个文件）
 ├── vite.config.js                     outDir 指向 ../src/main/resources/static；
