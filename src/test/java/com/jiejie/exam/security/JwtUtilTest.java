@@ -50,7 +50,7 @@ class JwtUtilTest {
     @Test
     void acceptsAProperSecretAndRoundTrips() {
         JwtUtil jwt = new JwtUtil(GOOD_SECRET, 120);
-        Principal p = new Principal(7L, "s001", "student", "学生甲");
+        Principal p = new Principal(7L, "s001", "student", "学生甲", 3);
 
         Principal parsed = jwt.parse(jwt.create(p));
 
@@ -58,6 +58,7 @@ class JwtUtilTest {
         assertEquals("s001", parsed.username());
         assertEquals("student", parsed.role());
         assertEquals("学生甲", parsed.realName());
+        assertEquals(3, parsed.tokenVersion());
         assertNotNull(parsed);
     }
 

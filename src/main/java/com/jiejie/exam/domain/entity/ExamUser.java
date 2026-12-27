@@ -13,11 +13,13 @@ public class ExamUser {
     @TableId(type = IdType.AUTO)
     private Long id;
     private String username;
-    /** SHA-256，明文不落库 */
+    /** BCrypt 哈希，明文不落库 */
     private String passwordHash;
     private String realName;
     /** student | teacher */
     private String role;
     private String status;
+    /** 令牌世代号：停用/改密/吊销时自增，使已签发旧 JWT 立即失效 */
+    private Integer tokenVersion;
     private LocalDateTime createdAt;
 }

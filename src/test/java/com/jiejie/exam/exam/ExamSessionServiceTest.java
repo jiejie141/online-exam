@@ -21,6 +21,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.apache.ibatis.annotations.Select;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.lang.reflect.Method;
 import java.time.Clock;
@@ -563,5 +565,60 @@ class ExamSessionServiceTest {
 
         assertEquals(75, view.passScore());
         assertEquals(70, view.score());
+    }
+
+    // ---------------- 事务同步：afterCommit 才发 MQ ----------------
+
+    @Test
+    void 有活跃事务时交卷不提前发MQ提交后才投递() {
+        ExamRecord record = new ExamRecord();
+        record.setId(500L);
+        record.setUserId(7L);
+        record.setExamId(1L);
+        record.setStatus(RecordStatus.ONGOING.code());
+        record.setStartedAt(NOW.minusMinutes(20));
+        record.setDeadlineAt(NOW.plusMinutes(40));
+        when(recordMapper.selectById(500L)).thenReturn(record);
+        when(recordMapper.markSubmitted(eq(500L), eq(NOW), eq(1200))).thenReturn(1);
+        when(gradingProducer.trySend(500L)).thenReturn(true);
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            ExamSessionService.SubmitResult result = service.submit(500L, 7L);
+            assertEquals(RecordStatus.SUBMITTED.code(), result.status());
+            // 提交前不得发送 MQ（防止消费者抢跑读到 ongoing）
+            verify(gradingProducer, never()).trySend(anyLong());
+
+            for (TransactionSynchronization sync : TransactionSynchronizationManager.getSynchronizations()) {
+                sync.afterCommit();
+            }
+            verify(gradingProducer).trySend(500L);
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    void 事务回滚时不发送MQ判分消息() {
+        ExamRecord record = new ExamRecord();
+        record.setId(500L);
+        record.setUserId(7L);
+        record.setExamId(1L);
+        record.setStatus(RecordStatus.ONGOING.code());
+        record.setStartedAt(NOW.minusMinutes(20));
+        record.setDeadlineAt(NOW.plusMinutes(40));
+        when(recordMapper.selectById(500L)).thenReturn(record);
+        when(recordMapper.markSubmitted(eq(500L), eq(NOW), eq(1200))).thenReturn(1);
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.submit(500L, 7L);
+            for (TransactionSynchronization sync : TransactionSynchronizationManager.getSynchronizations()) {
+                sync.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
+            }
+            verify(gradingProducer, never()).trySend(anyLong());
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
     }
 }

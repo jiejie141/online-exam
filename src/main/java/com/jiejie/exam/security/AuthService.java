@@ -46,8 +46,17 @@ public class AuthService {
             throw new BusinessException(401, "用户名或密码错误");
         }
         loginAttemptGuard.reset(username);
-        Principal principal = new Principal(user.getId(), user.getUsername(), user.getRole(), user.getRealName());
+        int tv = user.getTokenVersion() == null ? 0 : user.getTokenVersion();
+        Principal principal = new Principal(user.getId(), user.getUsername(), user.getRole(), user.getRealName(), tv);
         return new LoginResult(jwtUtil.create(principal), principal);
+    }
+
+    /** 主动吊销某用户已签发的所有旧 JWT（自增 token_version）。 */
+    public void revokeTokens(Long userId) {
+        int rows = userMapper.bumpTokenVersion(userId);
+        if (rows == 0) {
+            throw new BusinessException("用户不存在: " + userId);
+        }
     }
 
     /** 建账号。只给老师端调用（Controller 层用 Spring Security 的 ROLE_teacher 拦住） */

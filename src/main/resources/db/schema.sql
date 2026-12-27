@@ -7,7 +7,7 @@
 --    索引多了会拖慢交卷。
 -- 3. 需要"恰好一次"的地方交给唯一索引裁决：一个学生一场考试只应有一条记录，
 --    一道题在一份答卷里只应有一条作答 —— 都靠唯一键挡住，不靠应用层先查后插。
--- 4. 这份 schema.sql 应与 db/migration 的 V1–V4 跑完结果一致，scripts/flyway_check.sh 会空库跑一遍并比对结构。
+-- 4. 这份 schema.sql 应与 db/migration 的 V1–V5 跑完结果一致，scripts/flyway_check.sh 会空库跑一遍并比对结构。
 
 CREATE DATABASE IF NOT EXISTS online_exam
   DEFAULT CHARACTER SET utf8mb4 DEFAULT COLLATE utf8mb4_0900_ai_ci;
@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS exam_user (
   real_name     VARCHAR(64)  NOT NULL,
   role          VARCHAR(16)  NOT NULL DEFAULT 'student' COMMENT 'student | teacher',
   status        VARCHAR(16)  NOT NULL DEFAULT 'active',
+  token_version INT          NOT NULL DEFAULT 0 COMMENT '令牌世代号，自增后旧 JWT 失效',
   created_at    DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
   UNIQUE KEY uk_exam_user_username (username)

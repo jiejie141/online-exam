@@ -5,13 +5,14 @@
 一个能真的从头考到尾的考试系统：老师出题组卷发布，学生在时间窗内进入考试、答题、交卷，
 系统自动判分并给出成绩分布和逐题正确率。
 
-CI 上五个 job 都跑真东西：单元测试在 Java 17 / 21 双版本上跑，
+CI 上六个 job 都跑真东西：单元测试在 Java 17 / 21 双版本上跑，
 前端 job 跑 Vitest（倒计时、多选答案拼接、401 跳转这些都在 JS 里）并真构建一次，
 e2e job 连真 MySQL / Redis / RabbitMQ 跑完整流程（含判分延迟实测），
-flyway job 从空库起应用、只让 Flyway 跑完 V1–V4，再和 schema.sql 比对最终结构，
+flyway job 从空库起应用、只让 Flyway 跑完 V1–V5，再和 schema.sql 比对最终结构，
 docker job 真的构建镜像，验证「缺密钥就拒绝启动」，并且把 jar 从镜像里抠出来
 确认前端页面确实被打进去了（前端产物不进 git，是 Dockerfile 里现构建的，
-这一环断了的话镜像照样构建成功、健康检查照样绿，只是打开是 404）。
+这一环断了的话镜像照样构建成功、健康检查照样绿，只是打开是 404），
+alerts job 用官方 `prom/prometheus` 的 `promtool check rules` 校验 `deploy/prometheus-alerts.yml`。
 
 ---
 
@@ -495,7 +496,7 @@ ANSI 颜色码会让 `grep` 把日志文件判成二进制、只回一句 `Binar
 mvn test
 ```
 
-317 条，全部为单元测试 / Mockito 打桩测试 / 反射静态检查，不依赖任何外部中间件
+324 条，全部为单元测试 / Mockito 打桩测试 / 反射静态检查，不依赖任何外部中间件
 （数字取自最近一次 `mvn -o test` 的实际输出，不是估算）：
 
 | 测试类 | 条数 | 覆盖 |
@@ -503,11 +504,12 @@ mvn test
 | `GradingRuleTest` | 13 | 单选/多选/判断的满分、漏选半分、错选、顺序无关、空答案、题目没配答案 |
 | `GradingServiceTest` | 9 | 总分累加、重复判分返回原分、未交卷不判、并发下回滚、题目被移出卷子、**判分后让统计缓存失效（且在事务提交之后）**、并发重复判分时不清缓存 |
 | `GradingConsumerTest` | 5 | 正常重复静默、真失败计指标、真失败不重投并进死信队列 |
-| `ExamSessionServiceTest` | 30 | 截止时间三种边界、未发布/未开考、重复进入（含已交卷后的状态）、**重复进入带回已存作答**、首次进场不多查一次库、并发进场撞键、超时不能存答案、卷外题不能存、重复交卷、投递失败降级、用时口径、越权访问、**同步判分抛异常不 500（回 submitted 给 sweep 兜底）**、**AlreadyGraded 后重读结果** |
+| `ExamSessionServiceTest` | 32 | 截止时间三种边界、未发布/未开考、重复进入（含已交卷后的状态）、**重复进入带回已存作答**、首次进场不多查一次库、并发进场撞键、超时不能存答案、卷外题不能存、重复交卷、投递失败降级、用时口径、越权访问、**同步判分抛异常不 500（回 submitted 给 sweep 兜底）**、**AlreadyGraded 后重读结果**、**有活跃事务时 afterCommit 才发 MQ / 回滚不发** |
 | `StatsCacheTest` | 15 | TTL 抖动边界、L1 命中不出网、Redis 命中回填 L1、空结果照常缓存、`evict` 三类一起清且两层都清、坏 JSON 自删、Redis 读写挂掉时降级而不抛给接口、多实例下 L1 的最长陈旧窗口 |
 | `PaperCacheTest` | 19 | TTL 抖动边界、空值哨兵、坏数据自删、抢锁、Redis 挂掉时的降级、L1 命中不碰 Redis、空卷面也写 L1、Redis 命中回填 L1、evict 两层都清、多实例下 L1 的最长不一致窗口 |
-| `JwtUtilTest` | 6 | 签发/解析、角色与 userId 往返、过期、篡改、错密钥 |
-| `AuthServiceTest` | 8 | 登录不泄露用户名是否存在、**用户名不存在也走一次 BCrypt**、**失败 5 次锁 15 分钟（429）**、角色白名单、建账号并发撞唯一键 |
+| `JwtUtilTest` | 6 | 签发/解析、角色与 userId 及 `tokenVersion` 往返、过期、篡改、错密钥 |
+| `JwtAuthenticationFilterTest` | 3 | `token_version` 匹配且账号启用放行、版本号自增旧令牌立刻 401、账号停用立刻 401 |
+| `AuthServiceTest` | 10 | 登录不泄露用户名是否存在、**用户名不存在也走一次 BCrypt**、**失败 5 次锁 15 分钟（429）**、角色白名单、建账号并发撞唯一键、登录携带 `token_version`、`revokeTokens` 主动吊销 |
 | `LoginAttemptGuardTest` | 2 | 连败 5 次锁定 15 分钟、窗口外旧失败不计、成功登录清零 |
 | `GradingSweepJobTest` | 5 | 漏判数进指标、**显式刷 0**、扫描失败不搞死调度线程、按批重判、单条失败不影响其他 |
 | `ExamCloseJobTest` | 3 | 到点关考、**一场失败不跳过剩下几场** |
@@ -608,7 +610,7 @@ cd web && npm test      # vitest run，46 条
    最多等 60 秒的 L2 TTL。单实例部署没有这个问题。**交卷进度仍然不缓存**（理由见 §五·4.2）。
 5. **只有学生/老师两个角色**，没有"一门课多个老师""班级"这类概念。
 6. **WebSocket 没做水平扩展**：连接存在单机内存里，多实例部署需要换成广播（Redis Pub/Sub 或 Broker）。
-7. **JWT 无法主动失效**，改密码或踢人需要额外的令牌黑名单。
+7. **JWT 吊销已改为 `token_version` 世代号机制**（Flyway V5，已在本机真 MySQL 验证通过）：停用账号或调用 `AuthService.revokeTokens(userId)` 自增版本号后，过滤器回查数据库即返回 401，不再等令牌自然过期。代价是每次受保护请求多一次主键查询。
 8. **没有文件上传/富文本题干**，题干是纯文本。
 9. **Dockerfile 本机构建不了，是 CI 验的。** 本机 Docker Desktop 配了一个
    已经不存在的代理（127.0.0.1:7890），任何镜像都拉不下来。CI 的 docker job

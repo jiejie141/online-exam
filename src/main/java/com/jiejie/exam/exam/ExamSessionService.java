@@ -19,6 +19,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -295,12 +297,39 @@ public class ExamSessionService {
             return new SubmitResult(recordId, again.getStatus(), again.getScore());
         }
 
-        if (asyncGrading && gradingProducer.trySend(recordId)) {
-            return new SubmitResult(recordId, RecordStatus.SUBMITTED.code(), null);
+        if (asyncGrading) {
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                // 若将来外层给 submit 加上 @Transactional，必须等提交后再投递 MQ：
+                // 事务内提前发消息，消费者可能抢在提交前读到 ongoing 状态而报错进死信；
+                // 事务回滚时 afterCommit 也不会触发，避免发出一份幽灵判分任务。
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        dispatchAsyncOrSync(recordId);
+                    }
+                });
+                return new SubmitResult(recordId, RecordStatus.SUBMITTED.code(), null);
+            }
+            if (gradingProducer.trySend(recordId)) {
+                return new SubmitResult(recordId, RecordStatus.SUBMITTED.code(), null);
+            }
         }
-        // 没配 MQ、或 Broker 不可用：降级成同步判分，慢但结果一致。
-        // 判分抛异常不能把交卷变成 500：markSubmitted 已经提交（本方法没有事务），
-        // 答卷就是 submitted，GradingSweepJob 的扫漏会把它捞出来重判。
+        return gradeSynchronously(recordId);
+    }
+
+    /** 事务提交后的异步投递；MQ 不可用时就地降级同步判分（失败则留给 sweep 重判）。 */
+    private void dispatchAsyncOrSync(Long recordId) {
+        if (!gradingProducer.trySend(recordId)) {
+            gradeSynchronously(recordId);
+        }
+    }
+
+    /**
+     * 没配 MQ、或 Broker 不可用：降级成同步判分，慢但结果一致。
+     * 判分抛异常不能把交卷变成 500：markSubmitted 已经提交，
+     * 答卷就是 submitted，GradingSweepJob 的扫漏会把它捞出来重判。
+     */
+    private SubmitResult gradeSynchronously(Long recordId) {
         try {
             int score = gradingService.grade(recordId);
             return new SubmitResult(recordId, RecordStatus.GRADED.code(), score);

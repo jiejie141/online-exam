@@ -61,6 +61,7 @@ public class JwtUtil {
                 .claim("username", principal.username())
                 .claim("role", principal.role())
                 .claim("realName", principal.realName())
+                .claim("tv", principal.tokenVersion())
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plus(ttlMinutes, ChronoUnit.MINUTES)))
                 .signWith(key)
@@ -75,10 +76,13 @@ public class JwtUtil {
                 .parseSignedClaims(token)
                 .getPayload();
 
+        Number tv = claims.get("tv", Number.class);
+        int tokenVersion = tv == null ? 0 : tv.intValue();
         return new Principal(
                 Long.parseLong(claims.getSubject()),
                 claims.get("username", String.class),
                 claims.get("role", String.class),
-                claims.get("realName", String.class));
+                claims.get("realName", String.class),
+                tokenVersion);
     }
 }

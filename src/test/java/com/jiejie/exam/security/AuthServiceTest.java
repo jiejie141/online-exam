@@ -91,6 +91,35 @@ class AuthServiceTest {
         verify(passwordEncoder).matches(eq("whatever"), anyString());
     }
 
+    @Test
+    void 登录签发的令牌携带数据库当前的tokenVersion() {
+        ExamUser user = new ExamUser();
+        user.setId(9L);
+        user.setUsername("s009");
+        user.setPasswordHash("$2a$10$hash");
+        user.setRealName("学生九");
+        user.setRole("student");
+        user.setTokenVersion(5);
+        when(userMapper.findActiveByUsername("s009")).thenReturn(user);
+        when(passwordEncoder.matches("ok", "$2a$10$hash")).thenReturn(true);
+        when(jwtUtil.create(any(Principal.class))).thenReturn("tok");
+
+        AuthService.LoginResult res = authService.login("s009", "ok");
+
+        assertEquals(5, res.principal().tokenVersion());
+        verify(jwtUtil).create(new Principal(9L, "s009", "student", "学生九", 5));
+    }
+
+    @Test
+    void revokeTokens自增版本号用户不存在时报错() {
+        when(userMapper.bumpTokenVersion(9L)).thenReturn(1);
+        authService.revokeTokens(9L);
+        verify(userMapper).bumpTokenVersion(9L);
+
+        when(userMapper.bumpTokenVersion(999L)).thenReturn(0);
+        assertThrows(BusinessException.class, () -> authService.revokeTokens(999L));
+    }
+
     // ---------------- 建账号 ----------------
 
     @Test

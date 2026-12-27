@@ -388,3 +388,25 @@ jobs:
             exit 1
           fi
 
+  # ---------------------------------------------------------------------
+  # 告警规则静态校验（promtool）
+  #
+  # AlertRulesTest 只验证了「规则里引用的指标名真的存在」，
+  # 没验 PromQL 表达式语法和 Prometheus schema。用官方镜像的 promtool
+  # 把 deploy/prometheus-alerts.yml 真正 parse 一遍，避免告警静默失效。
+  # ---------------------------------------------------------------------
+  alerts:
+    name: Prometheus 告警规则校验（promtool）
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: promtool check rules
+        run: |
+          docker run --rm \
+            -v "${{ github.workspace }}/deploy:/deploy:ro" \
+            --entrypoint promtool \
+            prom/prometheus:v2.54.1 \
+            check rules /deploy/prometheus-alerts.yml
+
