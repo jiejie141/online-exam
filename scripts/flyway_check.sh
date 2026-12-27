@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# 空库 Flyway 校验：从空库起服务，只让 Flyway 跑 V1–V4，再把结果和 schema.sql 比结构。
+# 空库 Flyway 校验：从空库起服务，只让 Flyway 跑 V1–V5，再把结果和 schema.sql 比结构。
 #
-# 为什么有它：e2e.sh 是手工灌 schema.sql 的，它跑通了不代表 db/migration 的 V1–V4 能建出同样的库。
+# 为什么有它：e2e.sh 是手工灌 schema.sql 的，它跑通了不代表 db/migration 的 V1–V5 能建出同样的库。
 # 这个脚本不灌 schema.sql 进主库：先建一个空库 online_exam_flyway 让应用自己跑 Flyway，
 # 再拿一份 schema.sql 建 online_exam_schema_ref 当参照，逐列逐索引 diff。
 #
@@ -87,8 +87,8 @@ HIST_VERSIONS=$(docker exec exam-mysql mysql -N -B -uroot -proot -e \
 TABLES_AFTER=$(docker exec exam-mysql mysql -N -B -uroot -proot -e \
   "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='${DB}' AND TABLE_NAME <> 'flyway_schema_history'")
 echo "flyway_schema_history success=${HIST_OK} versions=${HIST_VERSIONS} tables=${TABLES_AFTER}"
-if [ "$HIST_OK" != "4" ] || [ "$HIST_VERSIONS" != "1,2,3,4" ] || [ "$TABLES_AFTER" != "6" ]; then
-  echo "!! Flyway 结果不对：应 4 条 success 的 V1–V4 和 6 张业务表"
+if [ "$HIST_OK" != "5" ] || [ "$HIST_VERSIONS" != "1,2,3,4,5" ] || [ "$TABLES_AFTER" != "6" ]; then
+  echo "!! Flyway 结果不对：应 5 条 success 的 V1–V5 和 6 张业务表"
   exit 1
 fi
 
@@ -116,7 +116,7 @@ ORDER BY TABLE_NAME;"
 shape "${DB}" > "$ACTUAL"
 shape "${REF}" > "$EXPECTED"
 if diff -u "$EXPECTED" "$ACTUAL" > "$DIFF"; then
-  echo "结构一致：Flyway V1–V4 建出来的库 == schema.sql（${ACTUAL} / ${EXPECTED}）"
+  echo "结构一致：Flyway V1–V5 建出来的库 == schema.sql（${ACTUAL} / ${EXPECTED}）"
   exit 0
 else
   echo "!! 结构不一致（diff 已写入 ${DIFF}），前 80 行："

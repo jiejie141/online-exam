@@ -5,7 +5,7 @@
 #   unit    : mvn test（317 条单元测试，纯内存，不依赖任何中间件）
 #   frontend: 前端 vitest 单测 + vite 构建（Node，不装 JDK / 不连数据库）
 #   e2e     : 起真 MySQL / Redis / RabbitMQ，跑 scripts/e2e.sh 与 e2e_check.py
-#   flyway  : 空库跑 Flyway V1–V4，并与 schema.sql 比对最终结构
+#   flyway  : 空库跑 Flyway V1–V5，并与 schema.sql 比对最终结构
 #   docker  : 镜像能不能构建出来
 #
 # frontend 单独一个 job 的理由：它一条 Java 代码都不碰，塞进 unit 只会让
@@ -149,7 +149,7 @@ jobs:
           if-no-files-found: ignore
 
   flyway:
-    name: Flyway 空库起表（V1–V4 与 schema.sql 对齐）
+    name: Flyway 空库起表（V1–V5 与 schema.sql 对齐）
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -164,7 +164,7 @@ jobs:
       - name: 预热 Maven 依赖（让 flyway_check.sh 的等待留给启动，而不是下载）
         run: mvn -B -q dependency:go-offline || true
 
-      - name: 空库跑 Flyway V1–V4 并与 schema.sql 对结构
+      - name: 空库跑 Flyway V1–V5 并与 schema.sql 对结构
         env:
           EXAM_JWT_SECRET: ci-only-secret-please-do-not-reuse-0123456789abcdef
         run: |
