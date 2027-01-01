@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { listAvailableExams, startExam } from '@/api'
 import SkeletonBlock from '@/components/SkeletonBlock.vue'
@@ -66,6 +66,22 @@ function splitTime(v) {
   return { date, time: time || '' };
 }
 
+// 页头的汇总只由列表里已有的数据算出来，不额外请求：
+// 场次、覆盖科目数、单场时长的范围。
+const subjectCount = computed(
+  () => new Set(exams.value.map((e) => e.subject).filter(Boolean)).size
+);
+
+const durationRange = computed(() => {
+  const ds = exams.value
+    .map((e) => Number(e.durationMinutes))
+    .filter((n) => Number.isFinite(n) && n > 0);
+  if (!ds.length) return '';
+  const min = Math.min(...ds);
+  const max = Math.max(...ds);
+  return min === max ? String(min) : min + '–' + max;
+});
+
 onMounted(load);
 </script>
 
@@ -77,6 +93,22 @@ onMounted(load);
         <h1 class="page-title">我的考试</h1>
         <p class="page-desc">这里只显示当前时间窗内可以参加的考试。点开就是答题页，中途关掉也不会丢已答的内容。</p>
       </div>
+
+      <!-- 紧凑汇总行：只从当前列表算，不额外发请求 -->
+      <dl v-if="!loading && !error && exams.length" class="head-summary">
+        <div>
+          <dt>可参加</dt>
+          <dd><strong class="display-num">{{ exams.length }}</strong><span>场</span></dd>
+        </div>
+        <div v-if="subjectCount">
+          <dt>科目</dt>
+          <dd><strong class="display-num">{{ subjectCount }}</strong><span>门</span></dd>
+        </div>
+        <div v-if="durationRange">
+          <dt>单场时长</dt>
+          <dd><strong class="display-num">{{ durationRange }}</strong><span>分钟</span></dd>
+        </div>
+      </dl>
     </div>
 
     <SkeletonBlock v-if="loading" :rows="4" />
@@ -140,16 +172,60 @@ onMounted(load);
 </template>
 
 <style scoped>
+.head-summary {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 24px;
+  margin: 0;
+  flex: none;
+}
+
+.head-summary > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.head-summary dt {
+  margin: 0;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-4);
+}
+
+.head-summary dd {
+  margin: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ink-4);
+  white-space: nowrap;
+}
+
+.head-summary strong {
+  font-size: 26px;
+  color: var(--ink);
+  letter-spacing: -0.03em;
+}
+
 /* 卡片网格而不是表格：这里一屏最多三五场考试，每场的信息量不大，
    表格会把「一场考试」拆成七个格子，扫起来反而累。
-   auto-fill + minmax 让窄屏自然掉成单列，不用写断点。 */
+   auto-fill + minmax 让窄屏自然掉成单列，不用写一堆断点；
+   min(100%, 300px) 兜住 320px 以下的极窄视口，避免最小列宽撑破容器。 */
 .exam-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: 18px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: 20px;
+  align-items: stretch;
 }
 
 .exam-card {
+  min-width: 0;
+  height: 100%;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -160,7 +236,8 @@ onMounted(load);
   transition: border-color 0.18s, box-shadow 0.18s, transform 0.18s;
 }
 
-.exam-card:hover {
+.exam-card:hover,
+.exam-card:focus-within {
   border-color: var(--ink-4);
   box-shadow: var(--shadow-md);
   transform: translateY(-2px);
@@ -170,6 +247,7 @@ onMounted(load);
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   font-size: 11px;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -196,8 +274,9 @@ onMounted(load);
 
 .ec-meta {
   margin: 0;
-  display: flex;
-  gap: 28px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
 }
 
 .ec-meta dt {
@@ -250,5 +329,50 @@ onMounted(load);
 .ec-score-label {
   font-size: 12px;
   color: var(--ink-4);
+}
+
+@media (max-width: 900px) {
+  .head-summary {
+    width: 100%;
+    gap: 22px;
+  }
+
+  .head-summary strong {
+    font-size: 22px;
+  }
+
+  .exam-grid {
+    gap: 16px;
+  }
+}
+
+@media (max-width: 640px) {
+  .exam-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .exam-card {
+    padding: 20px;
+  }
+
+  .ec-title {
+    font-size: 19px;
+  }
+
+  .ec-score-num {
+    font-size: 30px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .exam-card {
+    transition: none;
+  }
+
+  .exam-card:hover,
+  .exam-card:focus-within {
+    transform: none;
+  }
 }
 </style>

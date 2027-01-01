@@ -179,6 +179,8 @@ onBeforeUnmount(() => {
     <template v-else>
       <!-- 大分数是这一页的主角。旁边配三个数字：答对题数、卷面总分、答对率，
            让「87 分」这个数有参照，而不是孤零零一个数字。 -->
+      <div class="result-layout">
+        <aside class="result-summary">
       <section class="score-hero">
         <div class="sh-score">
           <p class="eyebrow">Final Score</p>
@@ -205,7 +207,9 @@ onBeforeUnmount(() => {
           </div>
         </dl>
       </section>
+        </aside>
 
+        <div class="result-main">
       <div class="panel">
         <p class="eyebrow">Breakdown</p>
         <h2 class="panel-title">答题详情</h2>
@@ -237,6 +241,8 @@ onBeforeUnmount(() => {
               </span>
             </div>
           </article>
+        </div>
+      </div>
         </div>
       </div>
     </template>
@@ -282,14 +288,36 @@ onBeforeUnmount(() => {
   font-size: 13px;
 }
 
+/* ---------------- 两栏：左摘要 / 右明细 ----------------
+   摘要栏 sticky：往下翻答题明细时，分数与状态一直留在视野里。
+   窄屏（<=1100）时摘要回到顶部、不再 sticky，恢复成横向的成绩条。 */
+.result-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 300px) minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+
+.result-summary {
+  position: sticky;
+  top: calc(var(--top-offset, 12px) + 16px);
+  min-width: 0;
+}
+
+.result-main {
+  min-width: 0;
+}
+
+.result-main .panel {
+  margin-bottom: 0;
+}
+
 /* ---------------- 分数区 ---------------- */
 .score-hero {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 48px;
-  align-items: center;
-  padding: 36px 40px;
-  margin-bottom: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding: 28px 26px;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
@@ -297,7 +325,7 @@ onBeforeUnmount(() => {
 
 .sh-num {
   margin-top: 6px;
-  font-size: clamp(64px, 9vw, 104px);
+  font-size: clamp(58px, 6.4vw, 88px);
   color: var(--ink);
 }
 
@@ -310,9 +338,21 @@ onBeforeUnmount(() => {
 
 .sh-stats {
   margin: 0;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 24px;
+  display: flex;
+  flex-direction: column;
+}
+
+.sh-stats > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line-soft);
+}
+
+.sh-stats > div:last-child {
+  padding-bottom: 0;
 }
 
 .sh-stats dt {
@@ -320,13 +360,13 @@ onBeforeUnmount(() => {
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--ink-4);
-  margin-bottom: 6px;
 }
 
 .sh-stats dd {
   margin: 0;
   font-size: 14px;
   color: var(--ink-3);
+  text-align: right;
 }
 
 .sh-stats strong {
@@ -366,6 +406,7 @@ onBeforeUnmount(() => {
 
 .d-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   margin-bottom: 10px;
@@ -436,18 +477,65 @@ onBeforeUnmount(() => {
 }
 
 .d-v {
+  min-width: 0;
   color: var(--ink-2);
+  overflow-wrap: anywhere;
 }
 
 .d-v.v-bad {
   color: var(--bad);
 }
 
+@media (max-width: 1100px) {
+  .result-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+
+  .result-summary {
+    position: static;
+  }
+
+  .score-hero {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 36px;
+    align-items: center;
+    padding: 30px 32px;
+  }
+
+  .sh-num {
+    font-size: clamp(64px, 9vw, 104px);
+  }
+
+  .sh-stats {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 24px;
+  }
+
+  .sh-stats > div {
+    display: block;
+    padding: 0;
+    border-top: 0;
+  }
+
+  .sh-stats dt {
+    margin-bottom: 6px;
+  }
+
+  .sh-stats dd {
+    text-align: left;
+  }
+}
+
 @media (max-width: 900px) {
   .score-hero {
-    grid-template-columns: 1fr;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
     gap: 24px;
-    padding: 26px 22px;
+    padding: 24px 20px;
   }
 
   .sh-stats {

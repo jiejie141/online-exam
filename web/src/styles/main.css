@@ -1,6 +1,6 @@
 /* 全局骨架与通用版式。
    组件自己的样式写在各自的 <style scoped> 里，这里只放三件东西：
-   页面底色、顶栏、以及跨页面复用的排版原语（标题 / 小标签 / 工具条）。 */
+   页面底色、外壳（rail / 顶栏）、以及跨页面复用的排版原语（标题 / 小标签 / 工具条）。 */
 
 * {
   box-sizing: border-box;
@@ -60,42 +60,56 @@ body {
   line-height: 0.92;
 }
 
-/* ---------------- 外壳 ---------------- */
+/* ---------------- 外壳 ----------------
+   已登录页面：桌面用左侧固定 rail（导航少而稳定，把整条顶部空间还给内容）；
+   窄屏折叠成 sticky 顶栏 + 横向可滚动 nav。登录 / 404 走 without-rail 全屏。 */
 .app-shell {
   min-height: 100vh;
+  min-height: 100svh;
+}
+
+.app-shell.without-rail {
   display: flex;
   flex-direction: column;
 }
 
-.app-header {
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  background: rgba(246, 243, 240, 0.86);
-  backdrop-filter: saturate(160%) blur(12px);
-  border-bottom: 1px solid var(--line);
+.app-shell.with-rail {
+  display: grid;
+  grid-template-columns: var(--rail-w) minmax(0, 1fr);
+  align-items: start;
 }
 
-.header-inner {
+.app-main {
+  width: 100%;
   max-width: var(--shell);
+  min-width: 0;
   margin: 0 auto;
-  padding: 0 32px;
-  height: var(--header-h);
-  display: flex;
-  align-items: center;
-  gap: 40px;
+  padding: 40px 36px 80px;
 }
 
+.app-shell.with-rail .app-main {
+  grid-column: 2;
+}
+
+.app-main-full {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+}
+
+/* ---------------- 品牌 ---------------- */
 .brand {
   display: inline-flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
   text-decoration: none;
   color: var(--ink);
   white-space: nowrap;
 }
 
 .brand-mark {
+  flex: none;
   width: 9px;
   height: 9px;
   border-radius: 2px;
@@ -110,52 +124,30 @@ body {
   letter-spacing: -0.02em;
 }
 
-.nav {
+.brand-text {
   display: flex;
-  gap: 2px;
-  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
 }
 
-.nav-link {
-  position: relative;
-  padding: 6px 14px;
-  border-radius: var(--r-pill);
-  color: var(--ink-3);
-  text-decoration: none;
-  font-size: 14px;
-  transition: color 0.15s, background 0.15s;
+.brand-sub {
+  font-size: 10px;
+  line-height: 1.2;
+  letter-spacing: 0.12em;
+  color: var(--ink-4);
 }
 
-.nav-link:hover {
-  color: var(--ink);
-  background: var(--surface-2);
-}
-
-.nav-link.router-link-active {
-  color: var(--ink);
-  background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--line);
-  font-weight: 500;
-}
-
-.user-area {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  font-size: 13px;
-}
-
-.user-name {
-  color: var(--ink-2);
-}
-
+/* ---------------- 角色标签 / 退出 ---------------- */
 .role-tag {
+  flex: none;
   padding: 2px 8px;
   border-radius: var(--r-pill);
   background: var(--accent-soft);
   color: var(--accent-ink);
   font-size: 11px;
   letter-spacing: 0.06em;
+  line-height: 1.5;
 }
 
 .link-btn {
@@ -167,6 +159,7 @@ body {
   font-size: 13px;
   cursor: pointer;
   border-bottom: 1px solid transparent;
+  transition: color 0.15s, border-color 0.15s;
 }
 
 .link-btn:hover {
@@ -174,17 +167,114 @@ body {
   border-bottom-color: var(--accent);
 }
 
-.app-main {
-  flex: 1;
-  width: 100%;
-  max-width: var(--shell);
-  margin: 0 auto;
-  padding: 36px 32px 72px;
+/* ---------------- 桌面侧栏 ---------------- */
+.app-rail {
+  grid-column: 1;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  height: 100svh;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 28px 18px 20px;
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
 }
 
-.app-main-full {
+.rail-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 8px;
+}
+
+.app-rail .rail-role {
+  margin-top: 3px;
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--ink-3);
+}
+
+.app-rail .nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   flex: 1;
-  width: 100%;
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.app-rail .nav-link {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  text-decoration: none;
+  font-size: 14px;
+  transition: color 0.15s, background 0.15s;
+}
+
+.app-rail .nav-link:hover {
+  color: var(--ink);
+  background: var(--surface-2);
+}
+
+.app-rail .nav-link.router-link-active {
+  color: var(--ink);
+  background: var(--paper);
+  font-weight: 500;
+}
+
+/* 当前页用左侧一小段珊瑚色竖线标示：不抢注意力，但扫一眼就知道自己在哪。 */
+.app-rail .nav-link.router-link-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 3px;
+  height: 16px;
+  margin-top: -8px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.rail-foot {
+  margin-top: 24px;
+  padding: 16px 8px 0;
+  border-top: 1px solid var(--line-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.rail-foot .user-name {
+  display: block;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* ---------------- 窄屏顶栏（默认不占位，<1024px 才出现） ---------------- */
+.app-topbar {
+  display: none;
 }
 
 /* ---------------- 页头 ----------------
@@ -198,6 +288,10 @@ body {
   margin-bottom: 32px;
   padding-bottom: 24px;
   border-bottom: 1px solid var(--line);
+}
+
+.page-head > div {
+  min-width: 0;
 }
 
 .page-title {
@@ -215,12 +309,20 @@ body {
   font-size: 14px;
 }
 
+.head-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  flex: none;
+}
+
 .toolbar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
   margin-bottom: 20px;
-  flex-wrap: wrap;
 }
 
 .toolbar-spacer {
@@ -229,6 +331,7 @@ body {
 
 /* ---------------- 通用面板 ---------------- */
 .panel {
+  min-width: 0;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
@@ -254,6 +357,15 @@ body {
   font-size: 13px;
 }
 
+/* 表格外面套一层横向滚动容器：窄屏时页面本身不横向滚动，
+   滚动发生在这层里（el-table 自己也会横向滚，双层都不撑破页面）。 */
+.table-scroll {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
 /* ---------------- 表格 ----------------
    EP 的表格默认是「一格格线框」，在这里会显得很重。
    去掉纵向分隔，只留行间一条极淡的线，表头改成小标签。 */
@@ -263,6 +375,8 @@ body {
   --el-table-tr-bg-color: transparent;
   --el-table-bg-color: transparent;
   --el-table-row-hover-bg-color: var(--surface-2);
+  width: 100%;
+  max-width: 100%;
   background: transparent;
 }
 
@@ -315,12 +429,30 @@ body {
 
 .el-dialog {
   --el-dialog-border-radius: var(--r-lg);
+  max-width: calc(100vw - 32px);
   border: 1px solid var(--line);
 }
 
 .el-dialog__title {
   font-weight: 600;
   letter-spacing: -0.02em;
+}
+
+.el-message-box {
+  max-width: calc(100vw - 32px);
+}
+
+.el-pagination {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.el-date-editor.el-input__wrapper {
+  max-width: 100%;
+}
+
+.el-date-editor .el-range-input {
+  min-width: 0;
 }
 
 /* ---------------- 交卷确认框 ----------------
@@ -347,48 +479,122 @@ body {
   font-weight: 600;
 }
 
-/* ---------------- 窄屏 ----------------
-   断点 900px：再窄一点顶栏三块就挤成一团。
-   移动端不追求把桌面版原样塞进去，只要求能看、能点、不横向滚动。 */
-@media (max-width: 900px) {
-  .header-inner {
-    height: auto;
-    padding: 12px 16px;
-    gap: 12px;
-    flex-wrap: wrap;
+/* ---------------- 窄屏：1024px 以下折叠侧栏 ---------------- */
+@media (max-width: 1023.98px) {
+  :root {
+    --top-offset: calc(var(--topbar-h) + 14px);
   }
 
-  .nav {
-    order: 3;
-    flex-basis: 100%;
+  .app-shell.with-rail {
+    display: block;
+  }
+
+  .app-rail {
+    display: none;
+  }
+
+  .app-topbar {
+    display: block;
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: rgba(246, 243, 240, 0.9);
+    backdrop-filter: saturate(160%) blur(12px);
+    -webkit-backdrop-filter: saturate(160%) blur(12px);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .topbar-inner {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    height: var(--topbar-h);
+    max-width: var(--shell);
+    margin: 0 auto;
+    padding: 0 24px;
+  }
+
+  .app-topbar .brand {
+    flex: none;
+  }
+
+  .app-topbar .nav {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex: 1 1 auto;
+    min-width: 0;
     overflow-x: auto;
-    padding-bottom: 2px;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
   }
 
-  .nav-link {
+  .app-topbar .nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .app-topbar .nav-link {
+    flex: none;
     white-space: nowrap;
+    padding: 6px 13px;
+    border-radius: var(--r-pill);
+    color: var(--ink-3);
+    text-decoration: none;
+    font-size: 13px;
+    transition: color 0.15s, background 0.15s;
   }
 
-  .user-area {
+  .app-topbar .nav-link:hover {
+    color: var(--ink);
+    background: var(--surface-2);
+  }
+
+  .app-topbar .nav-link.router-link-active {
+    color: var(--ink);
+    background: var(--surface);
+    box-shadow: inset 0 0 0 1px var(--line);
+    font-weight: 500;
+  }
+
+  .app-topbar .user-area {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
     margin-left: auto;
+    min-width: 0;
     font-size: 12px;
   }
 
-  .user-name {
-    max-width: 6em;
+  .app-topbar .user-name {
+    color: var(--ink-2);
+    max-width: 8em;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .app-main {
-    padding: 24px 16px 56px;
+  .app-topbar .role-tag {
+    padding: 1px 7px;
+    font-size: 10px;
   }
 
+  .app-topbar .link-btn {
+    padding: 4px 2px;
+    font-size: 12px;
+  }
+
+  .app-main {
+    padding: 28px 24px 64px;
+  }
+}
+
+/* ---------------- 更窄：900px 页面级折叠 ---------------- */
+@media (max-width: 900px) {
   .page-head {
     flex-direction: column;
     align-items: flex-start;
-    gap: 12px;
+    gap: 14px;
     margin-bottom: 24px;
     padding-bottom: 18px;
   }
@@ -397,8 +603,82 @@ body {
     font-size: 26px;
   }
 
+  .head-actions {
+    width: 100%;
+  }
+}
+
+/* ---------------- 640px 以下：手机 ---------------- */
+@media (max-width: 640px) {
+  :root {
+    --topbar-h: 96px;
+  }
+
+  .topbar-inner {
+    height: var(--topbar-h);
+    flex-wrap: wrap;
+    align-content: center;
+    row-gap: 2px;
+    column-gap: 12px;
+    padding: 8px 16px 6px;
+  }
+
+  .app-topbar .brand {
+    order: 1;
+  }
+
+  .app-topbar .user-area {
+    order: 2;
+  }
+
+  /* 导航独占第二行并横向滚动：上面一行留给品牌与账号，窄屏不挤成一团。 */
+  .app-topbar .nav {
+    order: 3;
+    flex: 0 0 100%;
+    width: 100%;
+    height: 34px;
+  }
+
+  .app-topbar .user-name {
+    max-width: 6em;
+  }
+
+  .app-main {
+    padding: 22px 16px 52px;
+  }
+
+  .page-title {
+    font-size: 24px;
+  }
+
+  .panel {
+    padding: 20px 16px;
+  }
+
   .toolbar > .el-input,
   .toolbar > .el-select {
     width: 100% !important;
+  }
+
+  /* 弹窗表单在手机上把 label 收到输入框上方，避免 96px 标签列把内容压窄。 */
+  .el-dialog {
+    --el-dialog-padding-primary: 16px;
+  }
+
+  .el-form-item {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .el-form-item__label {
+    width: auto !important;
+    justify-content: flex-start;
+    margin-bottom: 4px;
+    line-height: 1.4;
+    text-align: left;
+  }
+
+  .el-form-item__content {
+    margin-left: 0 !important;
   }
 }

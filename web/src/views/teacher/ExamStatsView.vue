@@ -152,16 +152,19 @@ onMounted(load);
         </div>
       </section>
 
+      <div class="chart-grid">
       <div class="panel">
         <p class="eyebrow">Distribution</p>
         <h2 class="panel-title">成绩分布</h2>
         <p class="panel-desc">横轴是分数段，纵轴是人数。柱子最高的那一段就是这门课的主力区间。</p>
 
-        <div v-if="distribution.length" class="chart">
-          <div v-for="d in distribution" :key="d.bucket" class="bar-wrap">
-            <div class="bar-cnt">{{ d.cnt }}</div>
-            <div class="bar" :style="{ height: barHeight(d) }"></div>
-            <div class="bar-label">{{ d.bucket }}–{{ d.bucket + 9 }}</div>
+        <div v-if="distribution.length" class="chart-scroll">
+          <div class="chart">
+            <div v-for="d in distribution" :key="d.bucket" class="bar-wrap">
+              <div class="bar-cnt">{{ d.cnt }}</div>
+              <div class="bar" :style="{ height: barHeight(d) }"></div>
+              <div class="bar-label">{{ d.bucket }}–{{ d.bucket + 9 }}</div>
+            </div>
           </div>
         </div>
         <!-- 「还没有已判分的答卷」是结果为空，不是加载失败 —— 这两种界面
@@ -179,36 +182,33 @@ onMounted(load);
         <p class="panel-desc">
           按正确率升序排列 —— 排在最前面的就是全班错得最多的题，讲评时先看它。
         </p>
-        <el-table v-if="accuracy.length" :data="accuracy" size="small">
-          <el-table-column label="题号" width="90">
+        <div v-if="accuracy.length" class="table-scroll">
+        <el-table :data="accuracy" size="small">
+          <el-table-column label="题号" width="60">
             <template #default="{ row }"><span class="mono">{{ row.questionId }}</span></template>
           </el-table-column>
-          <el-table-column prop="stem" label="题干" min-width="300" show-overflow-tooltip />
-          <el-table-column label="作答人数" width="110">
+          <el-table-column prop="stem" label="题干" min-width="170" show-overflow-tooltip />
+          <el-table-column label="作答人数" width="84">
             <template #default="{ row }"><span class="mono">{{ row.attempt }}</span></template>
           </el-table-column>
-          <el-table-column label="答对人数" width="110">
+          <el-table-column label="答对人数" width="84">
             <template #default="{ row }"><span class="mono">{{ row.correctCount }}</span></template>
           </el-table-column>
-          <el-table-column label="正确率" width="120">
+          <el-table-column label="正确率" width="88">
             <template #default="{ row }">
               <span class="rate" :class="rateClass(row)">{{ rateText(row) }}</span>
             </template>
           </el-table-column>
         </el-table>
+        </div>
         <EmptyState v-else text="还没有判分数据。" />
+      </div>
       </div>
     </template>
   </div>
 </template>
 
 <style scoped>
-.head-actions {
-  display: flex;
-  gap: 10px;
-  flex: none;
-}
-
 /* ---------------- 指标行 ----------------
    五个数字并排，中间用一条极淡的竖线分隔。
    比五张独立卡片轻得多 —— 卡片会把一屏切成五块，读起来是五个孤立的值。 */
@@ -225,16 +225,36 @@ onMounted(load);
 
 .metric {
   background: var(--surface);
-  padding: 22px 24px;
+  padding: 22px 20px;
 }
 
 .metric-value {
   margin-top: 8px;
-  font-size: 40px;
+  font-size: clamp(28px, 2.8vw, 40px);
   color: var(--ink);
   display: flex;
   align-items: baseline;
   gap: 4px;
+}
+
+/* 宽屏里两块图表并排：分布图是形状，正确率是明细，放在一起看才完整 */
+.chart-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+  margin-bottom: 20px;
+}
+
+.chart-grid .panel {
+  margin-bottom: 0;
+  min-width: 0;
+}
+
+@media (min-width: 1360px) {
+  .chart-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 /* 「87 / 0」里那个斜杠要明显小于两边的数字，否则会被读成一个分数 */
@@ -251,12 +271,18 @@ onMounted(load);
 }
 
 /* ---------------- 分布图 ---------------- */
+.chart-scroll {
+  margin-top: 20px;
+  /* 给刻度标签留出底部余量，横向滚动时标签不被裁掉 */
+  padding-bottom: 22px;
+  overflow-x: auto;
+}
+
 .chart {
   display: flex;
   align-items: flex-end;
   gap: 10px;
   height: 240px;
-  margin-top: 20px;
   padding-top: 24px;
   border-bottom: 1px solid var(--line);
 }
@@ -310,17 +336,69 @@ onMounted(load);
 .rate-mid { color: var(--warn); }
 .rate-bad { color: var(--bad); font-weight: 600; }
 
+@media (max-width: 1100px) {
+  .metric {
+    padding: 20px 18px;
+  }
+
+  .metric-value {
+    font-size: 34px;
+  }
+}
+
 @media (max-width: 900px) {
   .metric-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  /* 5 个指标排两列时最后一个会落单，让他占满一行，不留半格空白 */
+  .metric:last-child {
+    grid-column: 1 / -1;
+  }
+
   .metric-value {
     font-size: 30px;
   }
+}
 
-  .head-actions {
-    width: 100%;
+@media (max-width: 640px) {
+  .metric {
+    padding: 16px 14px;
+  }
+
+  .metric-value {
+    font-size: 26px;
+  }
+
+  .chart {
+    min-width: 360px;
+    gap: 6px;
+  }
+}
+
+@media (max-width: 380px) {
+  .metric-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .metric:last-child {
+    grid-column: auto;
+  }
+
+  .metric-value {
+    font-size: 28px;
+  }
+}
+
+@media (max-width: 420px) {
+  .chart {
+    min-width: 0;
+    gap: 4px;
+    padding-right: 2px;
+  }
+
+  .bar-label {
+    font-size: 9px;
   }
 }
 </style>

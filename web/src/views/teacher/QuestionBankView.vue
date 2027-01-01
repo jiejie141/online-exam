@@ -366,6 +366,7 @@ onMounted(load);
     />
 
     <div v-else-if="questions.length" class="panel panel-flush">
+      <div class="table-scroll">
       <el-table :data="questions">
         <el-table-column label="ID" width="64">
           <template #default="{ row }"><span class="mono">{{ row.id }}</span></template>
@@ -401,6 +402,7 @@ onMounted(load);
           </template>
         </el-table-column>
       </el-table>
+      </div>
 
       <!-- total 是后端 COUNT 出来的总题数；只有超过一页才画分页条 -->
       <div v-if="total > size" class="pager">
@@ -565,11 +567,6 @@ onMounted(load);
 </template>
 
 <style scoped>
-.head-actions {
-  display: flex;
-  gap: 8px;
-}
-
 .import-hint {
   margin: 0 0 10px;
   font-size: 13px;
@@ -588,6 +585,9 @@ onMounted(load);
   border-top: 1px solid var(--line, #e5e7eb);
   padding-top: 10px;
   font-size: 13px;
+  /* 题干 / 错误原因里有很长的英文与 JSON 片段，允许在任意处折行，
+     避免把弹窗撑出横向滚动 */
+  overflow-wrap: anywhere;
 }
 
 .report-line {
@@ -696,6 +696,12 @@ onMounted(load);
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
+}
+
+.opt-row .el-input {
+  flex: 1;
+  min-width: 0;
 }
 
 .opt-key {
@@ -708,6 +714,7 @@ onMounted(load);
 
 .pager {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   margin-top: 14px;
 }

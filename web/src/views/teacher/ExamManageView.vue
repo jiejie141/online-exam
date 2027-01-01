@@ -298,6 +298,7 @@ onMounted(load);
     />
 
     <div v-else-if="exams.length" class="panel panel-flush">
+      <div class="table-scroll">
       <el-table :data="exams">
         <el-table-column label="ID" width="70">
           <template #default="{ row }"><span class="mono">{{ row.id }}</span></template>
@@ -351,6 +352,7 @@ onMounted(load);
           </template>
         </el-table-column>
       </el-table>
+      </div>
 
       <!-- 分页条只在真的不止一页时出现：一页装得下的时候它只是一行噪音。
            total 是后端 COUNT 出来的总数，不是本页条数 —— 拿本页条数画页码
@@ -415,6 +417,7 @@ onMounted(load);
           <el-input-number v-model="autoScore" :min="1" :max="100" />
         </el-form-item>
       </el-form>
+      <div class="table-scroll">
       <el-table :data="autoQuotas" size="small">
         <el-table-column prop="label" label="题型" width="100" />
         <el-table-column label="难度" width="160">
@@ -432,6 +435,7 @@ onMounted(load);
           </template>
         </el-table-column>
       </el-table>
+      </div>
       <p class="auto-total">合计 <strong>{{ autoTotal }}</strong> 道</p>
       <div v-if="autoResult" class="auto-done">
         已抽到：
@@ -456,6 +460,7 @@ onMounted(load);
           <el-input-number v-model="composeScore" :min="1" :max="100" />
         </el-form-item>
       </el-form>
+      <div class="table-scroll">
       <el-table
         :data="questions"
         max-height="320"
@@ -472,6 +477,7 @@ onMounted(load);
         </el-table-column>
         <el-table-column prop="subject" label="科目" width="100" />
       </el-table>
+      </div>
       <!-- 组卷弹窗一次只列 100 道题（后端单页上限）。题库真的超过 100 道时
            必须说出来，否则老师会以为「我的题库就这么点题」，然后去重复出题。 -->
       <p v-if="questionTotal > COMPOSE_PICK_LIMIT" class="dialog-tip">
@@ -491,12 +497,6 @@ onMounted(load);
 </template>
 
 <style scoped>
-.head-actions {
-  display: flex;
-  gap: 10px;
-  flex: none;
-}
-
 /* 表格外面那层面板不要内边距：表格自己会撑到边缘，
    加内边距反而让表头缩进去一截，跟页头对不齐。 */
 .panel-flush {
@@ -584,13 +584,14 @@ onMounted(load);
 
 .pager {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   margin-top: 14px;
 }
 
-@media (max-width: 900px) {
-  .head-actions {
-    width: 100%;
+@media (max-width: 768px) {
+  :deep(.el-table .el-table-fixed-column--right) {
+    position: static !important;
   }
 }
 </style>

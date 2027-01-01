@@ -125,16 +125,20 @@ async function onSubmit() {
 <style scoped>
 .login-page {
   min-height: 100vh;
+  min-height: 100svh;
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  background: var(--paper);
 }
 
 /* ---------------- 左栏 ---------------- */
 .login-intro {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 56px 64px;
+  gap: clamp(24px, 4vh, 56px);
+  padding: clamp(32px, 4.4vw, 64px) clamp(28px, 4.6vw, 72px);
   /* 极淡的径向渐变：纯色大块在浅底上会显得空，
      加一层几乎看不见的暖色晕染就有「纸」的厚度了。 */
   background:
@@ -157,19 +161,20 @@ async function onSubmit() {
 }
 
 .intro-main {
-  padding: 40px 0;
+  max-width: 620px;
+  padding: clamp(12px, 4vh, 40px) 0;
 }
 
 .intro-title {
   margin: 14px 0 0;
-  font-size: clamp(38px, 5.4vw, 68px);
+  font-size: clamp(40px, 5vw, 68px);
   font-weight: 500;
   letter-spacing: -0.045em;
   line-height: 1.02;
 }
 
 .intro-desc {
-  margin: 26px 0 0;
+  margin: clamp(18px, 2.6vh, 26px) 0 0;
   max-width: 44ch;
   color: var(--ink-3);
   font-size: 15px;
@@ -179,7 +184,7 @@ async function onSubmit() {
 .demo-list {
   margin: 10px 0 0;
   display: flex;
-  gap: 32px;
+  gap: 12px 32px;
   flex-wrap: wrap;
 }
 
@@ -206,16 +211,17 @@ async function onSubmit() {
 
 /* ---------------- 右栏 ---------------- */
 .login-panel {
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 48px 40px;
+  padding: clamp(32px, 5vh, 64px) clamp(24px, 4vw, 56px);
   background: var(--surface);
 }
 
 .panel-inner {
   width: 100%;
-  max-width: 340px;
+  max-width: 352px;
 }
 
 .panel-title {
@@ -250,29 +256,101 @@ async function onSubmit() {
   margin-bottom: 22px;
 }
 
-/* ---------------- 窄屏 ---------------- */
+/* ---------------- 矮屏桌面：压缩纵向留白，保证表单不顶出视口 ---------------- */
+@media (min-width: 901px) and (max-height: 780px) {
+  .login-intro {
+    gap: 16px;
+    padding-top: 32px;
+    padding-bottom: 32px;
+  }
+
+  .intro-main {
+    padding: 12px 0;
+  }
+
+  .intro-title {
+    font-size: clamp(34px, 4.4vw, 54px);
+  }
+
+  .intro-desc {
+    margin-top: 16px;
+  }
+
+  .login-panel {
+    padding-top: 32px;
+    padding-bottom: 32px;
+  }
+
+  .panel-sub {
+    margin-bottom: 24px;
+  }
+}
+
+/* ---------------- 窄屏：单列，介绍收成紧凑的刊头，所有元素保留 ---------------- */
 @media (max-width: 900px) {
   .login-page {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .login-intro {
-    padding: 32px 24px 28px;
+    gap: 16px;
+    padding: 24px 20px 22px;
     border-right: 0;
     border-bottom: 1px solid var(--line);
   }
 
   .intro-main {
-    padding: 24px 0 0;
+    padding: 0;
   }
 
-  .intro-desc,
+  .intro-title {
+    margin-top: 10px;
+    font-size: clamp(30px, 8.4vw, 42px);
+    line-height: 1.06;
+  }
+
+  .intro-desc {
+    margin-top: 12px;
+    max-width: 52ch;
+    font-size: 13.5px;
+    line-height: 1.65;
+  }
+
   .intro-foot {
-    display: none;
+    margin-top: 2px;
+  }
+
+  .demo-list {
+    gap: 8px 22px;
+    margin-top: 6px;
   }
 
   .login-panel {
-    padding: 32px 24px 56px;
+    align-items: flex-start;
+    padding: 26px 20px 44px;
+  }
+
+  .panel-inner {
+    max-width: 420px;
+    margin: 0 auto;
+  }
+}
+
+@media (max-width: 640px) {
+  .login-intro {
+    padding: 20px 16px 18px;
+  }
+
+  .intro-title {
+    font-size: clamp(28px, 8.6vw, 36px);
+  }
+
+  .login-panel {
+    padding: 22px 16px 40px;
+  }
+
+  .panel-sub {
+    margin-bottom: 24px;
   }
 }
 </style>

@@ -52,6 +52,12 @@ const answeredCount = computed(
 
 const totalScore = computed(() => paper.value.reduce((s, q) => s + (q.score || 0), 0));
 
+// 答题卡上的三个数字：已答 / 未答 / 标记。未答由总数减出来，不另存一份状态。
+const unansweredCount = computed(() => Math.max(0, paper.value.length - answeredCount.value));
+const markedCount = computed(() => marked.value.size);
+// 当前读到第几题（从 0 开始）：答题卡用它区分「当前」与已答/未答。
+const currentIdx = ref(0);
+
 const remainText = computed(() => formatRemaining(remaining.value));
 
 const urgent = computed(() => remaining.value > 0 && remaining.value <= 300);
@@ -211,6 +217,7 @@ function toggleMark(q) {
 function jumpTo(idx) {
   const el = document.getElementById('q-' + idx);
   if (!el) return;
+  currentIdx.value = idx;
   el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   flashId.value = idx;
   if (flashTimer) clearTimeout(flashTimer);
@@ -268,9 +275,31 @@ async function onSubmitClick() {
   doSubmit(false);
 }
 
-onMounted(load);
+// 滚动时同步「当前题」：哪道题的顶部越过了时间条下沿，当前就是它。
+// 用 getBoundingClientRect 而不是 IntersectionObserver：只需要这一个判断，
+// 计算便宜，而且在 jsdom / 老浏览器里也不会因为缺少构造器而抛错。
+function syncCurrent() {
+  const cards = document.querySelectorAll('.q-card');
+  if (!cards.length) return;
+  const bar = document.querySelector('.bar');
+  const top = (bar ? bar.getBoundingClientRect().bottom : 0) + 24;
+  let idx = 0;
+  cards.forEach((el, i) => {
+    if (el.getBoundingClientRect().top <= top) idx = i;
+  });
+  if (window.scrollY > 0 && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2) {
+    idx = cards.length - 1;
+  }
+  currentIdx.value = idx;
+}
+
+onMounted(() => {
+  load();
+  window.addEventListener('scroll', syncCurrent, { passive: true });
+});
 
 onBeforeUnmount(() => {
+  window.removeEventListener('scroll', syncCurrent);
   if (tickTimer) clearInterval(tickTimer);
   if (flashTimer) clearTimeout(flashTimer);
   if (ws) {
@@ -398,10 +427,12 @@ onBeforeUnmount(() => {
              旧版一张卷子要滚近 3000 像素，顶部只有一个「已答 3/10」，
              想回第 2 题改一个答案只能靠手滚。 -->
         <aside v-if="paper.length" class="answer-card" aria-label="答题卡">
-          <p class="eyebrow">Answer Sheet</p>
-          <div class="ac-progress">
-            <span class="ac-done display-num">{{ answeredCount }}</span>
-            <span class="ac-total">/ {{ paper.length }}</span>
+          <div class="ac-head">
+            <p class="eyebrow">Answer Sheet</p>
+            <div class="ac-progress">
+              <span class="ac-done display-num">{{ answeredCount }}</span>
+              <span class="ac-total">/ {{ paper.length }}</span>
+            </div>
           </div>
           <div class="ac-grid">
             <button
@@ -411,8 +442,10 @@ onBeforeUnmount(() => {
               class="ac-cell"
               :class="{
                 'is-done': isAnswered(q),
-                'is-marked': marked.has(q.id)
+                'is-marked': marked.has(q.id),
+                'is-current': currentIdx === idx
               }"
+              :aria-current="currentIdx === idx ? 'true' : undefined"
               :title="'第 ' + (idx + 1) + ' 题' + (isAnswered(q) ? '（已答）' : '（未答）') + (marked.has(q.id) ? ' · 已标记' : '')"
               @click="jumpTo(idx)"
             >
@@ -420,9 +453,9 @@ onBeforeUnmount(() => {
             </button>
           </div>
           <div class="ac-legend">
-            <span><i class="dot dot-done" />已答</span>
-            <span><i class="dot dot-todo" />未答</span>
-            <span><i class="dot dot-mark" />标记</span>
+            <span><i class="dot dot-done" />已答 <strong>{{ answeredCount }}</strong></span>
+            <span><i class="dot dot-todo" />未答 <strong>{{ unansweredCount }}</strong></span>
+            <span><i class="dot dot-mark" />标记 <strong>{{ markedCount }}</strong></span>
           </div>
         </aside>
       </div>
@@ -432,26 +465,33 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .taking {
+  /* 阅读宽度上限：再宽，长题干一行就超过 60 字的舒适区。 */
+  max-width: 1040px;
+  margin: 0 auto;
   padding-bottom: 40px;
 }
 
-/* ---------------- 顶部时间条 ---------------- */
+/* ---------------- 顶部时间条 ----------------
+   时间条在页面里 sticky：滚到第 8 题时倒计时和交卷仍在视野内。
+   top 用 --top-offset：桌面没有顶栏时是 12px；<1024px 时让开 sticky 顶栏。 */
 .bar {
   position: sticky;
-  top: calc(var(--header-h) + 12px);
-  z-index: 5;
+  top: var(--top-offset, 12px);
+  z-index: 6;
   display: flex;
   align-items: center;
   gap: 32px;
-  padding: 16px 26px;
-  margin-bottom: 8px;
-  background: rgba(255, 253, 251, 0.92);
+  padding: 14px 24px;
+  margin-bottom: 10px;
+  background: rgba(255, 253, 251, 0.93);
   backdrop-filter: saturate(160%) blur(10px);
+  -webkit-backdrop-filter: saturate(160%) blur(10px);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
 }
 
 .bar-left {
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -469,6 +509,7 @@ onBeforeUnmount(() => {
 
 .bar-mid {
   flex: 1;
+  min-width: 0;
   display: flex;
   align-items: baseline;
   gap: 6px;
@@ -496,9 +537,13 @@ onBeforeUnmount(() => {
 /* 左边卷子、右边答题卡。答题卡是 sticky 的：滚到第 8 题时它还在视野里 */
 .taking-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 200px;
+  grid-template-columns: minmax(0, 1fr) 212px;
   gap: 32px;
   align-items: start;
+}
+
+.taking-body > * {
+  min-width: 0;
 }
 
 .paper {
@@ -506,12 +551,12 @@ onBeforeUnmount(() => {
 }
 
 /* ---------------- 单题 ----------------
-   不用一张张卡片堆叠：参考图里题与题之间只有一条细线。
+   不用一张张卡片堆叠：题与题之间只有一条细线。
    去掉卡片的边框和圆角，版面立刻安静下来，题号才有分量。 */
 .q-card {
   padding: 40px 4px 44px;
   border-bottom: 1px solid var(--line);
-  scroll-margin-top: 140px;
+  scroll-margin-top: calc(var(--top-offset, 12px) + 112px);
   transition: background 0.25s;
   background: transparent;
 }
@@ -575,7 +620,7 @@ onBeforeUnmount(() => {
 
 .q-mark {
   margin-left: auto;
-  padding: 2px 0;
+  padding: 4px 0;
   border: 0;
   border-bottom: 1px solid transparent;
   background: none;
@@ -604,10 +649,12 @@ onBeforeUnmount(() => {
   line-height: 1.55;
   /* 题干最长一行别超过 60 字，再宽眼睛要来回扫 */
   max-width: 60ch;
+  /* 长串英文 / 代码不换行时也绝不能把页面撑出横向滚动 */
+  overflow-wrap: anywhere;
 }
 
 /* ---------------- 选项 ----------------
-   参考图里每个选项是「两位序号 + 内容」的一整行，选中时整行填色。
+   每个选项是「两位序号 + 内容」的一整行，选中时整行填色。
    这里把 Element Plus 的圆点藏掉（用视觉隐藏而不是 display:none，
    否则键盘就没法聚焦了），让整行自己承担选中态。 */
 .q-options {
@@ -660,20 +707,27 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: baseline;
   gap: 14px;
+  min-width: 0;
   padding: 0;
   font-size: 15px;
   line-height: 1.5;
   color: var(--ink-2);
   white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .opt-idx {
+  flex: none;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--ink-4);
 }
 
-/* 选中：整行珊瑚色实心 + 白字。这是参考图里最醒目的一处，
+.opt-text {
+  min-width: 0;
+}
+
+/* 选中：整行珊瑚色实心 + 白字。这是这一屏里最醒目的一处，
    也是唯一用强调色的地方 —— 颜色越少，「选中的是它」越明确。 */
 :deep(.el-radio.is-checked),
 :deep(.el-checkbox.is-checked) {
@@ -692,21 +746,32 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
   padding: 28px 4px 0;
 }
 
 /* ---------------- 答题卡 ---------------- */
 .answer-card {
   position: sticky;
-  top: 160px;
-  padding: 20px;
+  /* 让开顶部时间条：top-offset + 时间条高度 + 一点呼吸 */
+  top: calc(var(--top-offset, 12px) + 112px);
+  min-width: 0;
+  max-height: calc(100vh - var(--top-offset, 12px) - 132px);
+  overflow-y: auto;
+  padding: 20px 18px;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
+  scrollbar-width: thin;
+}
+
+.ac-head {
+  min-width: 0;
 }
 
 .ac-progress {
-  margin: 8px 0 16px;
+  margin: 8px 0 14px;
   display: flex;
   align-items: baseline;
   gap: 4px;
@@ -724,12 +789,13 @@ onBeforeUnmount(() => {
 
 .ac-grid {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(auto-fill, minmax(28px, 1fr));
   gap: 6px;
 }
 
 .ac-cell {
   aspect-ratio: 1;
+  padding: 0;
   border: 1px solid var(--line);
   border-radius: var(--r-xs);
   background: transparent;
@@ -738,7 +804,6 @@ onBeforeUnmount(() => {
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
-  padding: 0;
   transition: border-color 0.15s, background 0.15s, color 0.15s;
 }
 
@@ -760,10 +825,16 @@ onBeforeUnmount(() => {
   box-shadow: inset 0 -3px 0 var(--ink);
 }
 
+/* 当前读到的那一题：外圈描边，和已答 / 标记叠加时依然看得出来 */
+.ac-cell.is-current {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+
 .ac-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px 10px;
   margin-top: 16px;
   font-size: 11px;
   color: var(--ink-4);
@@ -773,6 +844,13 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  white-space: nowrap;
+}
+
+.ac-legend strong {
+  color: var(--ink-2);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 .dot {
@@ -787,21 +865,91 @@ onBeforeUnmount(() => {
 .dot-todo { background: transparent; }
 .dot-mark { background: transparent; box-shadow: inset 0 -3px 0 var(--ink); }
 
-/* 窄屏：答题卡从右栏变成卷子上方的一条，宫格自动铺满整行。
-   不隐藏它 —— 手机用户比桌面用户更需要「跳到第几题」。 */
-@media (max-width: 900px) {
+/* ---------------- 中等宽度（桌面但有侧栏）：两栏保留，把间距收紧 ---------------- */
+@media (max-width: 1180px) {
   .taking-body {
-    grid-template-columns: 1fr;
-    gap: 20px;
+    grid-template-columns: minmax(0, 1fr) 196px;
+    gap: 24px;
+  }
+
+  .q-grid {
+    grid-template-columns: 64px minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .q-no {
+    font-size: 38px;
+  }
+
+  .q-card {
+    padding: 34px 2px 38px;
+  }
+}
+
+/* ---------------- 窄屏：答题卡变成题目上方的横向滚动条 ----------------
+   不隐藏它 —— 手机用户比桌面用户更需要「跳到第几题」。
+   横排 + overflow-x 让 N 道题只占一行高度，不把第一题顶到屏幕外。 */
+@media (max-width: 900px) {
+  .taking {
+    padding-bottom: 28px;
+  }
+
+  .taking-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
   }
 
   .answer-card {
     position: static;
     order: -1;
+    max-height: none;
+    overflow: visible;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: var(--r-md);
+  }
+
+  .ac-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .ac-head .eyebrow {
+    flex: none;
+  }
+
+  .ac-progress {
+    margin: 0;
+    gap: 3px;
+  }
+
+  .ac-done {
+    font-size: 24px;
   }
 
   .ac-grid {
-    grid-template-columns: repeat(auto-fill, minmax(36px, 1fr));
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding: 2px 1px 4px;
+    scrollbar-width: thin;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .ac-cell {
+    flex: 0 0 34px;
+    width: 34px;
+    height: 34px;
+    aspect-ratio: auto;
+  }
+
+  .ac-legend {
+    margin-top: 0;
+    gap: 6px 12px;
   }
 
   .bar {
@@ -815,7 +963,7 @@ onBeforeUnmount(() => {
   }
 
   .q-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
   }
 
@@ -827,10 +975,64 @@ onBeforeUnmount(() => {
     flex-direction: row;
     align-items: baseline;
     gap: 10px;
+    padding-top: 0;
+  }
+
+  .q-card {
+    padding: 28px 0 32px;
   }
 
   .q-stem {
     font-size: 17px;
+  }
+}
+
+@media (max-width: 640px) {
+  .bar {
+    gap: 10px 14px;
+    padding: 10px 14px;
+  }
+
+  .clock {
+    font-size: 26px;
+  }
+
+  .bar-mid strong {
+    font-size: 19px;
+  }
+
+  .q-card {
+    padding: 24px 0 28px;
+  }
+
+  .q-meta {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .submit-row {
+    padding-top: 22px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .submit-row .el-button {
+    width: 100%;
+  }
+}
+
+@media (max-width: 380px) {
+  .bar {
+    gap: 8px 10px;
+  }
+
+  .clock {
+    font-size: 24px;
+  }
+
+  .bar-mid {
+    font-size: 12px;
   }
 }
 </style>

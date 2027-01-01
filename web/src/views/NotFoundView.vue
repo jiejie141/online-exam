@@ -15,12 +15,14 @@ const router = useRouter();
 <style scoped>
 .notfound {
   min-height: 100vh;
+  min-height: 100svh;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  padding: 24px;
+  padding: 32px 20px;
+  text-align: center;
 }
 
 .code {
@@ -31,7 +33,9 @@ const router = useRouter();
 
 .desc {
   margin: 0 0 16px;
+  max-width: 32ch;
   color: var(--ink-3);
   font-size: 14px;
+  line-height: 1.65;
 }
 </style>
